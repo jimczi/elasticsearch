@@ -5052,3 +5052,77 @@ ROW x = [1, 2], y = [1, 2]
 mx:integer | my:integer
 1          | 2
 ;
+
+filterOnMultiValuedGroupingKey
+// a row with several job positions counts in the group of each: copying the filter below STATS keeps it
+FROM employees
+| STATS c = COUNT(*) BY job_positions
+| WHERE job_positions IN ("Accountant", "Tech Lead")
+| SORT job_positions
+;
+
+c:long | job_positions:keyword
+18     | Accountant
+15     | Tech Lead
+;
+
+filterOnMultiValuedGroupingKeyNotPushed
+// the LIMIT stops the filter above the STATS: same groups as when it is copied below
+FROM employees
+| STATS c = COUNT(*) BY job_positions
+| LIMIT 1000
+| WHERE job_positions IN ("Accountant", "Tech Lead")
+| SORT job_positions
+;
+
+c:long | job_positions:keyword
+18     | Accountant
+15     | Tech Lead
+;
+
+filterOnTruncatedDateGroupingKey
+FROM employees
+| EVAL year = DATE_TRUNC(1 year, hire_date)
+| STATS c = COUNT(*) BY year
+| WHERE year >= "1997-01-01"
+| SORT year
+;
+
+c:long | year:date
+1      | 1997-01-01T00:00:00.000Z
+1      | 1999-01-01T00:00:00.000Z
+;
+
+filterOnTruncatedDateGroupingKeyEquality
+FROM employees
+| EVAL year = DATE_TRUNC(1 year, hire_date)
+| STATS c = COUNT(*) BY year
+| WHERE year == "1997-01-01"
+;
+
+c:long | year:date
+1      | 1997-01-01T00:00:00.000Z
+;
+
+filterOnWidenedGroupingKey
+// the integer constant is widened to compare with the long key: the copy below STATS must agree
+FROM employees
+| EVAL l = TO_LONG(languages)
+| STATS c = COUNT(*) BY l
+| WHERE l == 2
+;
+
+c:long | l:long
+19     | 2
+;
+
+filterOnGroupingKeyWithNullInList
+FROM employees
+| STATS c = COUNT(*) BY job_positions
+| WHERE job_positions IN ("Accountant", null)
+;
+warning:Line 3:9: NULL in the IN list of [job_positions IN (\"Accountant\", null)] never matches, add [OR job_positions IS NULL] to also match NULL values.
+
+c:long | job_positions:keyword
+18     | Accountant
+;
