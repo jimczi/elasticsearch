@@ -84,6 +84,11 @@ public class CopyingLocalSupplier implements LocalSupplier {
     }
 
     @Override
+    public boolean repeatable() {
+        return true;
+    }
+
+    @Override
     public void writeTo(StreamOutput out) throws IOException {
         delegate.writeTo(out);
     }

@@ -36,4 +36,12 @@ public interface LocalSupplier extends Supplier<Page>, NamedWriteable {
      */
     Page peek();
 
+    /**
+     * Whether {@link #get()} can be called more than once, each call returning a page its caller releases. A plan that
+     * runs a relation more than once, like the left side of an {@code INLINE STATS}, must make it repeatable first.
+     */
+    default boolean repeatable() {
+        return false;
+    }
+
 }

@@ -27,6 +27,7 @@ import org.elasticsearch.xpack.esql.plan.logical.SortPreserving;
 import org.elasticsearch.xpack.esql.plan.logical.UnaryPlan;
 import org.elasticsearch.xpack.esql.plan.logical.local.CopyingLocalSupplier;
 import org.elasticsearch.xpack.esql.plan.logical.local.LocalRelation;
+import org.elasticsearch.xpack.esql.plan.logical.local.LocalSupplier;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -149,7 +150,8 @@ public class InlineJoin extends Join implements SubPlanJoin, SortPreserving {
      * and the StubRelation was replaced with a LocalRelation, or the right-hand side became a LocalRelation altogether, there is no
      * need to replace the source of the right-hand side anymore.
      *
-     * <p>The method also ensures that all {@link LocalRelation} nodes use {@link CopyingLocalSupplier}
+     * <p>The method also ensures that all {@link LocalRelation} nodes are {@link LocalSupplier#repeatable() repeatable},
+     * wrapping the others in a {@link CopyingLocalSupplier},
      * to avoid double release when the same page is reused across executions. This guarantees correctness when substituting
      * the subplan result back into the main plan.
      *
@@ -180,7 +182,7 @@ public class InlineJoin extends Join implements SubPlanJoin, SortPreserving {
     public LogicalPlan subPlan(LogicalPlan rightSide) {
         LogicalPlan plan = rightSide.anyMatch(p -> p instanceof StubRelation) ? replaceStub(left(), rightSide) : rightSide;
         return plan.transformUp(LocalRelation.class, lr -> {
-            if (lr.supplier() instanceof CopyingLocalSupplier == false) {
+            if (lr.supplier().repeatable() == false) {
                 return new LocalRelation(lr.source(), lr.output(), new CopyingLocalSupplier(lr.supplier().get()));
             }
             return lr;

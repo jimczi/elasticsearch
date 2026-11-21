@@ -137,10 +137,10 @@ public class Approximation implements ApproximationDriver {
     Approximation(LogicalPlan logicalPlan, ApproximationVerifier.QueryProperties queryProperties, ApproximationSettings settings) {
         this.queryProperties = queryProperties;
 
-        // The plan is executed multiple times. Use CopyingLocalSupplier to
-        // make sure the page is not released between executions.
+        // The plan is executed multiple times. Use CopyingLocalSupplier unless the
+        // supplier is already repeatable, so the page is not released between executions.
         this.logicalPlan = logicalPlan.transformUp(LocalRelation.class, lr -> {
-            if (lr.supplier() instanceof CopyingLocalSupplier == false) {
+            if (lr.supplier().repeatable() == false) {
                 return new LocalRelation(lr.source(), lr.output(), new CopyingLocalSupplier(lr.supplier().get()));
             }
             return lr;
