@@ -594,7 +594,8 @@ public class In extends EsqlScalarFunction implements TranslationAware.SingleVal
         return FieldValueQueries.textFamily(fieldType).termsLikeQuery(terms, context);
     }
 
-    private Query translate(LucenePushdownPredicates pushdownPredicates, TranslatorHandler handler) {
+    /** The terms query on a pushable attribute, without the single-value wrapping the handler adds. */
+    Query translate(LucenePushdownPredicates pushdownPredicates, TranslatorHandler handler) {
         logger.trace("Attempting to generate lucene query for IN expression");
         TypedAttribute attribute = LucenePushdownPredicates.checkIsPushableAttribute(value());
 

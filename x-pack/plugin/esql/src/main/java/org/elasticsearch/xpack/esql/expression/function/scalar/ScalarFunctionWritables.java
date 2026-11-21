@@ -79,6 +79,7 @@ import org.elasticsearch.xpack.esql.expression.function.scalar.timeseries.TimeSe
 import org.elasticsearch.xpack.esql.expression.function.scalar.timeseries.TimeSeriesMetadataSet;
 import org.elasticsearch.xpack.esql.expression.predicate.logical.And;
 import org.elasticsearch.xpack.esql.expression.predicate.logical.Or;
+import org.elasticsearch.xpack.esql.expression.predicate.operator.comparison.AnyValueIn;
 import org.elasticsearch.xpack.esql.expression.predicate.operator.comparison.In;
 import org.elasticsearch.xpack.esql.expression.predicate.operator.comparison.InsensitiveEquals;
 import org.elasticsearch.xpack.esql.expression.promql.function.FloatToLabelValue;
@@ -114,6 +115,7 @@ public class ScalarFunctionWritables {
         entries.add(JsonString.ENTRY);
         entries.add(Hypot.ENTRY);
         entries.add(In.ENTRY);
+        entries.add(AnyValueIn.ENTRY);
         entries.add(InsensitiveEquals.ENTRY);
         entries.add(DateExtract.ENTRY);
         entries.add(DateDiff.ENTRY);
