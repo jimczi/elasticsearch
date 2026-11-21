@@ -410,6 +410,16 @@ public sealed class FieldAttribute extends TypedAttribute permits TimeSeriesMeta
     }
 
     /**
+     * Single-valued when the mapping guarantees it, see {@link EsField#isStaticallySingleValued()}, and the values are read
+     * from doc values: the guarantee does not cover {@code _source}, which a field without doc values, or unmapped in some
+     * index, is read from.
+     */
+    @Override
+    public boolean singleValued() {
+        return field.isStaticallySingleValued() && field.isAggregatable();
+    }
+
+    /**
      * Renders the FieldAttribute as {@code [<qual>.]<name>{f[(SubclassName)][$]}#id}. Identifier
      * mentions route through the supplied {@link NodeStringMapper}; in LIMITED mode the EsField
      * subclass marker is suppressed to keep the rendering compact.

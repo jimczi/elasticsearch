@@ -317,6 +317,12 @@ public class TBucket extends GroupingFunction.EvaluatableGroupingFunction
         return timestamp.dataType();
     }
 
+    /** A multi-valued timestamp has no bucket: it is {@code null}. */
+    @Override
+    public boolean singleValued() {
+        return true;
+    }
+
     @Override
     public Expression replaceChildren(List<Expression> newChildren) {
         int i = 0;

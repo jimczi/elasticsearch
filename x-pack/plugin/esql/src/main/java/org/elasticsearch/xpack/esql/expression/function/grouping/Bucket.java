@@ -1047,6 +1047,12 @@ public class Bucket extends GroupingFunction.EvaluatableGroupingFunction
         return field.dataType();
     }
 
+    /** A multi-valued date or number has no bucket: it is {@code null}. */
+    @Override
+    public boolean singleValued() {
+        return isSupportedHistogramType(field.dataType()) == false;
+    }
+
     @Override
     public Expression replaceChildren(List<Expression> newChildren) {
         int i = 0;

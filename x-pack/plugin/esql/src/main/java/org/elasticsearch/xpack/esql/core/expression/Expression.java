@@ -104,6 +104,15 @@ public abstract class Expression extends Node<Expression> implements Resolvable 
     public abstract Nullability nullable();
 
     /**
+     * Whether the expression has at most one value on every row. A plan that treats a row with several values
+     * differently, like {@code STATS ... BY}, which adds the row to the group of each value, relies on it to move a
+     * condition across that plan. {@code false} means "no guarantee", not "multi-valued".
+     */
+    public boolean singleValued() {
+        return false;
+    }
+
+    /**
      * {@link Set} of {@link Attribute}s referenced by this {@link Expression}.
      */
     public AttributeSet references() {

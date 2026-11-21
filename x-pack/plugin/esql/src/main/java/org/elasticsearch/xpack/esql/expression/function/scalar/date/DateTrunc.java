@@ -160,6 +160,12 @@ public class DateTrunc extends EsqlConfigurationFunction implements AnyNullIsNul
         return timestampField.dataType() == DataType.NULL ? DATETIME : timestampField.dataType();
     }
 
+    /** A multi-valued date truncates to {@code null}. */
+    @Override
+    public boolean singleValued() {
+        return true;
+    }
+
     @Evaluator(extraName = "Datetime")
     static long processDatetime(long fieldVal, @Fixed Rounding.Prepared rounding) {
         return rounding.round(fieldVal);

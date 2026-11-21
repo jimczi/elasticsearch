@@ -118,6 +118,11 @@ public class Literal extends LeafExpression implements Accountable, EvaluatorMap
     }
 
     @Override
+    public boolean singleValued() {
+        return value instanceof Collection<?> == false;
+    }
+
+    @Override
     public DataType dataType() {
         return dataType;
     }
