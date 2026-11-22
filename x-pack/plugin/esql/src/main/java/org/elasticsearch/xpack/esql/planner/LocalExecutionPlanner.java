@@ -2106,7 +2106,8 @@ public class LocalExecutionPlanner {
         if (marker != null) {
             layoutBuilder.append(marker);
         }
-        for (Attribute f : join.output()) {
+        // the channels the column loads below append, in their order
+        for (Attribute f : join.addedFields()) {
             if (join.left().outputSet().contains(f) || f.equals(marker)) {
                 continue;
             }
@@ -2122,7 +2123,7 @@ public class LocalExecutionPlanner {
             Block localField = null;
             List<Attribute> output = join.joinData().output();
             for (int l = 0; l < output.size(); l++) {
-                if (output.get(l).name().equals(right.name())) {
+                if (output.get(l).displayName().equals(right.displayName())) {
                     localField = localData.getBlock(l);
                 }
             }
@@ -2152,7 +2153,7 @@ public class LocalExecutionPlanner {
             }
             Block localField = null;
             for (int l = 0; l < joinDataOutput.size(); l++) {
-                if (joinDataOutput.get(l).name().equals(f.name())) {
+                if (joinDataOutput.get(l).displayName().equals(f.displayName())) {
                     localField = localData.getBlock(l);
                 }
             }
