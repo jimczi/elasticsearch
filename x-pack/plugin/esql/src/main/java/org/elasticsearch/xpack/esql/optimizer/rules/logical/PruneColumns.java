@@ -317,7 +317,7 @@ public final class PruneColumns extends Rule<LogicalPlan, LogicalPlan> {
         }
         var prunedMergeAttrs = mergeOutputChanged ? builder.build().stream().toList() : mergePlan.output();
         // now that we have the pruned merge output attributes, we can proceed to apply pruning all children plan
-        var mergeOutputNames = prunedMergeAttrs.stream().map(NamedExpression::name).collect(Collectors.toSet());
+        var mergeOutputNames = prunedMergeAttrs.stream().map(Attribute::displayName).collect(Collectors.toSet());
         boolean subPlanChanged = false;
         List<LogicalPlan> newChildren = new ArrayList<>();
         for (var subPlan : mergePlan.children()) {
@@ -326,11 +326,11 @@ public final class PruneColumns extends Rule<LogicalPlan, LogicalPlan> {
             // if it's a local relation, just update the output attributes
             // and return early
             if (subPlan instanceof LocalRelation localRelation) {
-                var outputAttrs = localRelation.output().stream().filter(x -> mergeOutputNames.contains(x.name())).toList();
+                var outputAttrs = localRelation.output().stream().filter(x -> mergeOutputNames.contains(x.displayName())).toList();
                 newSubPlan = new LocalRelation(localRelation.source(), outputAttrs, localRelation.supplier());
             } else {
                 // otherwise, we first prune the projections of the top-level Project of each subplan
-                subPlan.outputSet().stream().filter(x -> mergeOutputNames.contains(x.name())).forEach(usedAttrs::add);
+                subPlan.outputSet().stream().filter(x -> mergeOutputNames.contains(x.displayName())).forEach(usedAttrs::add);
 
                 Holder<Boolean> projectVisited = new Holder<>(false);
                 newSubPlan = subPlan.transformDown(Project.class, p -> {
@@ -339,7 +339,7 @@ public final class PruneColumns extends Rule<LogicalPlan, LogicalPlan> {
                     }
                     projectVisited.set(true);
                     // filter projections based on merge output attributes
-                    var prunedAttrs = p.projections().stream().filter(x -> mergeOutputNames.contains(x.name())).toList();
+                    var prunedAttrs = p.projections().stream().filter(x -> mergeOutputNames.contains(Expressions.columnName(x))).toList();
                     return new Project(p.source(), p.child(), prunedAttrs);
                 });
                 newSubPlan = pruneColumns(newSubPlan, usedAttrs, false);

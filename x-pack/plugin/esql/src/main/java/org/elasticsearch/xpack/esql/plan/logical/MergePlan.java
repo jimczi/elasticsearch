@@ -87,11 +87,11 @@ public abstract class MergePlan extends LogicalPlan implements PostAnalysisPlanV
         }
         Set<String> outputNames = new HashSet<>(output.size());
         for (Attribute attr : output) {
-            outputNames.add(attr.name());
+            outputNames.add(attr.displayName());
         }
         for (LogicalPlan child : children()) {
             for (Attribute attr : child.output()) {
-                if (outputNames.contains(attr.name()) == false && isMergeColumnCandidate(attr, output)) {
+                if (outputNames.contains(attr.displayName()) == false && isMergeColumnCandidate(attr, output)) {
                     return false;
                 }
             }
@@ -118,10 +118,10 @@ public abstract class MergePlan extends LogicalPlan implements PostAnalysisPlanV
     public static List<Attribute> mergeColumns(List<LogicalPlan> subplans, List<Attribute> previous) {
         Set<String> previousNames = new HashSet<>(previous.size());
         for (Attribute attr : previous) {
-            previousNames.add(attr.name());
+            previousNames.add(attr.displayName());
         }
         List<Attribute> union = new ArrayList<>(outputUnion(subplans));
-        union.removeIf(attr -> previousNames.contains(attr.name()) == false && isMergeColumnCandidate(attr, previous) == false);
+        union.removeIf(attr -> previousNames.contains(attr.displayName()) == false && isMergeColumnCandidate(attr, previous) == false);
         return inOrderOf(union, previous);
     }
 
@@ -137,11 +137,11 @@ public abstract class MergePlan extends LogicalPlan implements PostAnalysisPlanV
         }
         Map<String, Attribute> byName = new LinkedHashMap<>();
         for (Attribute attr : union) {
-            byName.putIfAbsent(attr.name(), attr);
+            byName.putIfAbsent(attr.displayName(), attr);
         }
         List<Attribute> ordered = new ArrayList<>(union.size());
         for (Attribute attr : previous) {
-            Attribute column = byName.remove(attr.name());
+            Attribute column = byName.remove(attr.displayName());
             if (column != null) {
                 ordered.add(column);
             }
@@ -364,15 +364,15 @@ public abstract class MergePlan extends LogicalPlan implements PostAnalysisPlanV
                         for (LogicalPlan child : merge.children()) {
                             for (Attribute childAttr : child.output()) {
                                 if (onlyNull.contains(childAttr.id())) {
-                                    nullsFromMerge.add(childAttr.name());
+                                    nullsFromMerge.add(childAttr.displayName());
                                 } else {
-                                    nonNullNames.add(childAttr.name());
+                                    nonNullNames.add(childAttr.displayName());
                                 }
                             }
                         }
                         nullsFromMerge.removeAll(nonNullNames);
                         for (Attribute out : merge.output()) {
-                            if (nullsFromMerge.contains(out.name())) {
+                            if (nullsFromMerge.contains(out.displayName())) {
                                 onlyNull.add(out.id());
                             }
                         }
@@ -464,16 +464,16 @@ public abstract class MergePlan extends LogicalPlan implements PostAnalysisPlanV
                 // When we have multiple attributes with the same name, the ones that have a supported data type take priority.
                 // We only add an attribute with an unsupported data type if we know that in the output of the rest of the branches
                 // there exists no attribute with the same name and with a supported data type.
-                if (attr.dataType() == DataType.UNSUPPORTED && unsupportedAttributesNames.contains(attr.name()) == false) {
+                if (attr.dataType() == DataType.UNSUPPORTED && unsupportedAttributesNames.contains(attr.displayName()) == false) {
                     continue;
                 }
 
                 // Keep union-type cast synthetics ($$field$converted_to$type): a conversion above the merge still references them. Drop
                 // only IN-subquery marks/consts, which are local to the rewrite and leak if they become merge columns.
-                if (names.contains(attr.name()) == false
+                if (names.contains(attr.displayName()) == false
                     && attr != NO_FIELDS.getFirst()
                     && InSubqueryResolver.isInSubquerySynthetic(attr) == false) {
-                    names.add(attr.name());
+                    names.add(attr.displayName());
                     // The first branch's column stands for all of them, so it is always null only if every branch's column is.
                     if (attr instanceof UnsupportedAttribute ua && ua.isAlwaysNull() && notAlwaysNullNames.contains(ua.name())) {
                         attr = ua.withAlwaysNull(false);
@@ -514,7 +514,7 @@ public abstract class MergePlan extends LogicalPlan implements PostAnalysisPlanV
 
         for (var subPlan : subplans) {
             for (var attr : subPlan.output()) {
-                var attrName = attr.name();
+                var attrName = attr.displayName();
                 if (unsupportedAttributes.contains(attrName) == false
                     && attr.dataType() == DataType.UNSUPPORTED
                     && names.contains(attrName) == false) {

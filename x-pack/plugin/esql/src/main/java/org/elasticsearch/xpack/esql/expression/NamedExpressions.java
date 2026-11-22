@@ -35,7 +35,8 @@ public class NamedExpressions {
     /**
      * Merges output expressions of a command given the new attributes plus the existing inputs that are emitted as outputs.
      * As a general rule, child output will come first in the list, followed by the new fields.
-     * In case of name collisions, only the last entry is preserved (previous expressions with the same name are discarded)
+     * In case of name collisions, by {@link Expressions#columnName}, only the last entry is preserved (previous expressions
+     * with the same name are discarded)
      * and the new attributes have precedence over the child output.
      * @param fields the fields added by the command
      * @param childOutput the command input that has to be propagated as output
@@ -47,18 +48,18 @@ public class NamedExpressions {
     ) {
         Map<String, Integer> lastPositions = Maps.newHashMapWithExpectedSize(fields.size());
         for (int i = 0; i < fields.size(); i++) {
-            lastPositions.put(fields.get(i).name(), i);
+            lastPositions.put(Expressions.columnName(fields.get(i)), i);
         }
         List<NamedExpression> output = new ArrayList<>(childOutput.size() + fields.size());
         for (NamedExpression childAttr : childOutput) {
-            if (lastPositions.containsKey(childAttr.name()) == false) {
+            if (lastPositions.containsKey(Expressions.columnName(childAttr)) == false) {
                 output.add(childAttr);
             }
         }
         // do not add duplicate fields multiple times, only last one matters as output
         for (int i = 0; i < fields.size(); i++) {
             NamedExpression field = fields.get(i);
-            if (lastPositions.get(field.name()) == i) {
+            if (lastPositions.get(Expressions.columnName(field)) == i) {
                 output.add(field);
             }
         }

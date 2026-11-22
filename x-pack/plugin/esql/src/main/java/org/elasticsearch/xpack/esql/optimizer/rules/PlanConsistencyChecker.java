@@ -63,7 +63,7 @@ public class PlanConsistencyChecker {
         var outputAttributeNames = Sets.<String>newHashSetWithExpectedSize(output.size());
         var outputAttributeIds = Sets.<NameId>newHashSetWithExpectedSize(output.size());
         for (Attribute outputAttr : output) {
-            if (outputAttributeNames.add(outputAttr.name()) == false || outputAttributeIds.add(outputAttr.id()) == false) {
+            if (outputAttributeNames.add(outputAttr.displayName()) == false || outputAttributeIds.add(outputAttr.id()) == false) {
                 failures.add(
                     fail(p, "Plan [{}] optimized incorrectly due to duplicate output attribute {}", p.nodeString(), outputAttr.toString())
                 );

@@ -90,12 +90,12 @@ public final class Fork extends MergePlan implements TelemetryAware {
         }
         Fork fork = (Fork) plan;
 
-        Map<String, Attribute> mergedOutput = fork.output().stream().collect(Collectors.toMap(Attribute::name, attr -> attr));
+        Map<String, Attribute> mergedOutput = fork.output().stream().collect(Collectors.toMap(Attribute::displayName, attr -> attr));
 
         fork.children().forEach(subPlan -> {
             Predicate<Attribute> onlyNull = producesOnlyNull(subPlan);
             for (Attribute attr : subPlan.output()) {
-                var merged = mergedOutput.get(attr.name());
+                var merged = mergedOutput.get(attr.displayName());
 
                 // If the FORK output has an UNSUPPORTED data type, we know there is no conflict.
                 // We only assign an UNSUPPORTED attribute in the FORK output when there exists no attribute with the
@@ -119,7 +119,7 @@ public final class Fork extends MergePlan implements TelemetryAware {
                         Failure.fail(
                             attr,
                             "Column [{}] has conflicting {} in FORK branches: [{}] and [{}]",
-                            attr.name(),
+                            attr.displayName(),
                             conflict.property(),
                             conflict.branchValue(),
                             conflict.mergedValue()

@@ -30,6 +30,7 @@ import org.elasticsearch.xpack.core.enrich.EnrichPolicy;
 import org.elasticsearch.xpack.esql.Column;
 import org.elasticsearch.xpack.esql.EsqlIllegalArgumentException;
 import org.elasticsearch.xpack.esql.VerificationException;
+import org.elasticsearch.xpack.esql.analysis.AnalyzerRules.NameIndex;
 import org.elasticsearch.xpack.esql.analysis.AnalyzerRules.ParameterizedAnalyzerRule;
 import org.elasticsearch.xpack.esql.analysis.rules.BindNestedAny;
 import org.elasticsearch.xpack.esql.analysis.rules.DetermineUnmappedFieldsToKeep;
@@ -2405,7 +2406,7 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
                             resolvedGroupings.add(attr);
                         }
                     } else {
-                        unresolvedGroupingNames.add(attr.name());
+                        unresolvedGroupingNames.add(attr.displayName());
                     }
                 }
             }
@@ -2420,7 +2421,7 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
                 // SET unmapped_fields="nullify"; ROW x = 1, language_code = 2
                 // | STATS c = max(language_code) BY language_code = does_not_exist
                 // max(language_code) should not be resolved to the input attribute language_code.
-                inputAttributes.removeIf(a -> unresolvedGroupingNames.contains(a.name()));
+                inputAttributes.removeIf(a -> unresolvedGroupingNames.contains(a.displayName()));
                 List<Attribute> resolvedList = NamedExpressions.mergeOutputAttributes(resolvedGroupings, inputAttributes);
 
                 List<NamedExpression> newAggregates = new ArrayList<>(aggregates.size());
@@ -2990,9 +2991,9 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
 
                 // find the missing columns
                 List<Attribute> missing = new ArrayList<>();
-                Set<String> currentNames = logicalPlan.outputSet().names();
+                Set<String> currentNames = new HashSet<>(Expressions.displayNames(logicalPlan.output()));
                 for (Attribute attr : outputUnion) {
-                    if (currentNames.contains(attr.name()) == false) {
+                    if (currentNames.contains(attr.displayName()) == false) {
                         missing.add(attr);
                     }
                 }
@@ -3543,35 +3544,20 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
                 return plan.transformExpressionsOnly(UnresolvedAttribute.class, ua -> maybeResolveAttribute(ua, childrenOutput));
             }
             // Build the exact-name index lazily on first reference so ref-less wide nodes (e.g. LIMIT) don't pay for it.
-            Holder<Map<String, List<Attribute>>> nameIndex = new Holder<>();
+            Holder<NameIndex> nameIndex = new Holder<>();
             return plan.transformExpressionsOnly(UnresolvedAttribute.class, ua -> {
                 if (nameIndex.get() == null) {
-                    nameIndex.set(buildNameIndex(childrenOutput));
+                    nameIndex.set(NameIndex.of(childrenOutput));
                 }
                 return maybeResolveAttribute(ua, nameIndex.get(), childrenOutput);
             });
-        }
-
-        // Skips synthetic attributes to match the scanning resolver; duplicate names share a bucket so they stay ambiguous.
-        private static Map<String, List<Attribute>> buildNameIndex(List<Attribute> attrs) {
-            Map<String, List<Attribute>> index = new HashMap<>(attrs.size());
-            for (Attribute a : attrs) {
-                if (a.synthetic() == false) {
-                    index.computeIfAbsent(a.name(), k -> new ArrayList<>(1)).add(a);
-                }
-            }
-            return index;
         }
 
         private Attribute maybeResolveAttribute(UnresolvedAttribute ua, List<Attribute> childrenOutput) {
             return maybeResolveAttribute(ua, childrenOutput, log);
         }
 
-        private Attribute maybeResolveAttribute(
-            UnresolvedAttribute ua,
-            Map<String, List<Attribute>> nameIndex,
-            List<Attribute> childrenOutput
-        ) {
+        private Attribute maybeResolveAttribute(UnresolvedAttribute ua, NameIndex nameIndex, List<Attribute> childrenOutput) {
             // if we already tried and failed to resolve this attribute, don't try again
             if (ua.customMessage()) {
                 return ua;
@@ -3597,7 +3583,7 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
 
         private static Attribute resolveAttribute(
             UnresolvedAttribute ua,
-            Map<String, List<Attribute>> nameIndex,
+            NameIndex nameIndex,
             List<Attribute> childrenOutput,
             Logger logger
         ) {
@@ -3658,7 +3644,7 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
                 if (result.resolved()) {
                     // for proper resolution, duplicate attribute names are problematic, only last occurrence matters
                     Attribute existing = allResolvedInputs.stream()
-                        .filter(attr -> attr.name().equals(result.name()))
+                        .filter(attr -> attr.displayName().equals(result.name()))
                         .findFirst()
                         .orElse(null);
                     if (existing != null) {
@@ -3775,7 +3761,7 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
             else {
                 // Build the exact-name index lazily and only for wide outputs; pattern/star projections don't use it.
                 boolean useIndex = childOutput.size() > nameIndexThreshold;
-                Holder<Map<String, List<Attribute>>> nameIndex = new Holder<>();
+                Holder<NameIndex> nameIndex = new Holder<>();
                 Map<NamedExpression, Integer> priorities = new LinkedHashMap<>();
                 for (var proj : projections) {
                     final List<Attribute> resolved;
@@ -3805,7 +3791,7 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
                     } else if (proj instanceof UnresolvedAttribute ua) {
                         if (useIndex) {
                             if (nameIndex.get() == null) {
-                                nameIndex.set(buildNameIndex(childOutput));
+                                nameIndex.set(NameIndex.of(childOutput));
                             }
                             resolved = resolveAgainstList(ua, nameIndex.get(), childOutput);
                         } else {
@@ -3865,7 +3851,7 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
             // (for wide outputs); wildcard removals still scan, as they can match many attributes at once.
             LinkedHashSet<NamedExpression> resolvedProjections = new LinkedHashSet<>(childOutput);
             boolean useIndex = childOutput.size() > nameIndexThreshold;
-            Holder<Map<String, List<Attribute>>> nameIndex = new Holder<>();
+            Holder<NameIndex> nameIndex = new Holder<>();
 
             for (NamedExpression ne : removals) {
                 List<? extends NamedExpression> resolved;
@@ -3881,7 +3867,7 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
                 } else if (ne instanceof UnresolvedAttribute ua) {
                     if (useIndex) {
                         if (nameIndex.get() == null) {
-                            nameIndex.set(buildNameIndex(childOutput));
+                            nameIndex.set(NameIndex.of(childOutput));
                         }
                         resolved = resolveAgainstList(ua, nameIndex.get(), childOutput);
                     } else {
@@ -3936,17 +3922,17 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
 
             rename.renamings().forEach(alias -> {
                 // skip NOPs: `| rename a as a`
-                if (alias.child() instanceof UnresolvedAttribute ua && alias.name().equals(ua.name()) == false) {
+                if (alias.child() instanceof UnresolvedAttribute ua && renamesItself(ua, alias.name(), childrenOutput) == false) {
                     // remove attributes overwritten by a renaming: `| keep a, b, c | rename a as b`
-                    projections.removeIf(x -> x.name().equals(alias.name()));
-                    childrenOutput.removeIf(x -> x.name().equals(alias.name()));
+                    projections.removeIf(x -> Expressions.columnName(x).equals(alias.name()));
+                    childrenOutput.removeIf(x -> x.displayName().equals(alias.name()));
 
                     var resolved = maybeResolveAttribute(ua, childrenOutput, logger);
                     if (resolved instanceof UnsupportedAttribute || resolved.resolved()) {
                         var realiased = (NamedExpression) alias.replaceChildren(List.of(resolved));
                         projections.replaceAll(x -> x.equals(resolved) ? realiased : x);
                         childrenOutput.removeIf(x -> x.equals(resolved));
-                        reverseAliasing.put(resolved.name(), alias.name());
+                        reverseAliasing.put(resolved.displayName(), alias.name());
                     } else { // remained UnresolvedAttribute
                         // is the current alias referencing a previously declared alias?
                         boolean updated = false;
@@ -3985,6 +3971,18 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
             projections.addAll(unresolved);
 
             return projections;
+        }
+
+        /**
+         * Whether {@code RENAME ua AS name} keeps the column's name. A qualified reference can name a plain column, as
+         * {@code [q].[x]} does when no column carries {@code q}, so it is resolved first.
+         */
+        private static boolean renamesItself(UnresolvedAttribute ua, String name, List<Attribute> childrenOutput) {
+            if (ua.qualifier() == null) {
+                return name.equals(ua.name());
+            }
+            List<Attribute> named = AnalyzerRules.maybeResolveAgainstList(ua, childrenOutput, a -> a);
+            return named.size() == 1 && named.getFirst().displayName().equals(name);
         }
 
         private LogicalPlan resolveEnrich(Enrich enrich, List<Attribute> childrenOutput) {
@@ -4057,7 +4055,7 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
 
     private static List<Attribute> resolveAgainstList(UnresolvedNamePattern up, Collection<Attribute> attrList) {
         UnresolvedAttribute ua = new UnresolvedPattern(up.source(), up.pattern());
-        Predicate<Attribute> matcher = a -> up.match(a.name());
+        Predicate<Attribute> matcher = a -> up.match(a.displayName());
         var matches = AnalyzerRules.maybeResolveAgainstList(matcher, () -> ua, attrList, true, a -> Analyzer.handleSpecialFields(ua, a));
         return potentialCandidatesIfNoMatchesFound(ua, matches, attrList, list -> UnresolvedNamePattern.errorMessage(up.pattern(), list));
     }
@@ -4067,11 +4065,7 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
         return potentialCandidatesIfNoMatchesFound(ua, matches, attrList, ua::defaultUnresolvedMessage);
     }
 
-    private static List<Attribute> resolveAgainstList(
-        UnresolvedAttribute ua,
-        Map<String, List<Attribute>> nameIndex,
-        Collection<Attribute> attrList
-    ) {
+    private static List<Attribute> resolveAgainstList(UnresolvedAttribute ua, NameIndex nameIndex, Collection<Attribute> attrList) {
         var matches = AnalyzerRules.maybeResolveAgainstList(ua, nameIndex, a -> Analyzer.handleSpecialFields(ua, a));
         return potentialCandidatesIfNoMatchesFound(ua, matches, attrList, ua::defaultUnresolvedMessage);
     }
@@ -4089,12 +4083,11 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
         if (matches.isEmpty()) {
             Set<String> names = new HashSet<>(attrList.size());
             for (var a : attrList) {
-                String nameCandidate = a.name();
                 if (a instanceof UnresolvedAttribute == false && DataType.isPrimitive(a.dataType())) {
-                    names.add(nameCandidate);
+                    names.add(a.displayName());
                 }
             }
-            var name = ua.name();
+            var name = ua.displayName();
             UnresolvedAttribute unresolved = ua.withUnresolvedMessage(messageProducer.apply(StringUtils.findSimilar(name, names)));
             matches = singletonList(unresolved);
         }

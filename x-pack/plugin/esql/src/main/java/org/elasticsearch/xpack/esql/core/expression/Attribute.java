@@ -136,6 +136,14 @@ public abstract class Attribute extends NamedExpression {
         return qualifier != null ? "[" + qualifier + "].[" + name() + "]" : name();
     }
 
+    /**
+     * The name of the column this attribute is: {@code q.name} when qualified, else its name. Columns are told apart,
+     * shadowed and returned by this name, so {@code a.owner} and {@code b.owner} are two columns.
+     */
+    public String displayName() {
+        return qualifier != null ? qualifier + "." + name() : name();
+    }
+
     @Override
     public Nullability nullable() {
         return nullability;

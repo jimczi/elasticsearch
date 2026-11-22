@@ -16,9 +16,11 @@ import org.elasticsearch.xpack.esql.rule.Rule;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -59,15 +61,46 @@ public final class AnalyzerRules {
         }
     }
 
+    /**
+     * The columns that {@code u} names, among {@code attrList}.
+     * <ul>
+     *     <li>An unqualified name matches a column's {@link Attribute#displayName()}. A plain column wins over a qualified
+     *     one with the same display name, so {@code a.owner} is a field named {@code a.owner} when there is one.</li>
+     *     <li>A qualified name {@code [q].[n]} matches the columns with that qualifier and name. When no column carries
+     *     {@code q}, it names the plain column {@code n}: a qualifier the plan does not know adds nothing.</li>
+     * </ul>
+     */
     public static List<Attribute> maybeResolveAgainstList(
         UnresolvedAttribute u,
         Collection<Attribute> attrList,
         Function<Attribute, Attribute> fieldInspector
     ) {
-        final String name = u.name();
-
-        Predicate<Attribute> predicate = a -> Objects.equals(name, a.name());
-        return maybeResolveAgainstList(predicate, () -> u, attrList, false, fieldInspector);
+        String qualifier = u.qualifier();
+        String name = u.name();
+        List<Attribute> plain = new ArrayList<>();
+        List<Attribute> qualified = new ArrayList<>();
+        boolean knownQualifier = false;
+        for (Attribute attribute : attrList) {
+            if (attribute.synthetic()) {
+                continue;
+            }
+            String attributeQualifier = attribute.qualifier();
+            if (attributeQualifier == null) {
+                if (attribute.name().equals(name)) {
+                    plain.add(attribute);
+                }
+            } else if (qualifier == null) {
+                if (hasDisplayName(attribute, name)) {
+                    qualified.add(attribute);
+                }
+            } else if (attributeQualifier.equals(qualifier)) {
+                knownQualifier = true;
+                if (attribute.name().equals(name)) {
+                    qualified.add(attribute);
+                }
+            }
+        }
+        return resolveCollectedMatches(choose(qualifier, knownQualifier, plain, qualified), () -> u, false, fieldInspector);
     }
 
     public static List<Attribute> maybeResolveAgainstList(
@@ -91,17 +124,68 @@ public final class AnalyzerRules {
         return resolveCollectedMatches(matches, unresolved, isPattern, fieldInspector);
     }
 
-    // Exact-name resolution via a prebuilt name index (O(1) lookup) instead of the linear scan above; the index
-    // must already exclude synthetic attributes so results match the scanning overload.
+    /**
+     * Columns by display name, for resolving many references against a wide output in one pass. It gives the same
+     * answers as the scanning {@link #maybeResolveAgainstList(UnresolvedAttribute, Collection, Function)}.
+     */
+    public record NameIndex(Map<String, List<Attribute>> byDisplayName, Set<String> qualifiers) {
+        /** Skips synthetic attributes, like the scan; columns with the same display name share a bucket. */
+        public static NameIndex of(Collection<Attribute> attributes) {
+            Map<String, List<Attribute>> index = new HashMap<>(attributes.size());
+            Set<String> qualifiers = new HashSet<>();
+            for (Attribute attribute : attributes) {
+                if (attribute.synthetic() == false) {
+                    index.computeIfAbsent(attribute.displayName(), k -> new ArrayList<>(1)).add(attribute);
+                    if (attribute.qualifier() != null) {
+                        qualifiers.add(attribute.qualifier());
+                    }
+                }
+            }
+            return new NameIndex(index, qualifiers);
+        }
+    }
+
     public static List<Attribute> maybeResolveAgainstList(
         UnresolvedAttribute u,
-        Map<String, List<Attribute>> nameIndex,
+        NameIndex nameIndex,
         Function<Attribute, Attribute> fieldInspector
     ) {
-        List<Attribute> candidates = nameIndex.get(u.name());
-        // copy: resolveCollectedMatches mutates the list in place while the index entry is shared across lookups
-        List<Attribute> matches = candidates == null ? new ArrayList<>() : new ArrayList<>(candidates);
-        return resolveCollectedMatches(matches, () -> u, false, fieldInspector);
+        String qualifier = u.qualifier();
+        String name = u.name();
+        boolean knownQualifier = qualifier != null && nameIndex.qualifiers().contains(qualifier);
+        List<Attribute> plain = new ArrayList<>();
+        List<Attribute> qualified = new ArrayList<>();
+        if (qualifier == null || knownQualifier == false) {
+            for (Attribute attribute : nameIndex.byDisplayName().getOrDefault(name, List.of())) {
+                (attribute.qualifier() == null ? plain : qualified).add(attribute);
+            }
+        } else {
+            for (Attribute attribute : nameIndex.byDisplayName().getOrDefault(qualifier + "." + name, List.of())) {
+                if (qualifier.equals(attribute.qualifier()) && attribute.name().equals(name)) {
+                    qualified.add(attribute);
+                }
+            }
+        }
+        return resolveCollectedMatches(choose(qualifier, knownQualifier, plain, qualified), () -> u, false, fieldInspector);
+    }
+
+    private static List<Attribute> choose(String qualifier, boolean knownQualifier, List<Attribute> plain, List<Attribute> qualified) {
+        if (qualifier == null) {
+            return plain.isEmpty() ? qualified : plain;
+        }
+        return knownQualifier ? qualified : plain;
+    }
+
+    /** Whether {@code attribute}'s display name is {@code name}, without building it. */
+    private static boolean hasDisplayName(Attribute attribute, String name) {
+        String qualifier = attribute.qualifier();
+        if (qualifier == null) {
+            return attribute.name().equals(name);
+        }
+        return name.length() == qualifier.length() + 1 + attribute.name().length()
+            && name.startsWith(qualifier)
+            && name.charAt(qualifier.length()) == '.'
+            && name.endsWith(attribute.name());
     }
 
     private static List<Attribute> resolveCollectedMatches(
@@ -126,8 +210,8 @@ public final class AnalyzerRules {
         List<String> refs = matches.stream().sorted((a, b) -> {
             int lineDiff = a.sourceLocation().getLineNumber() - b.sourceLocation().getLineNumber();
             int colDiff = a.sourceLocation().getColumnNumber() - b.sourceLocation().getColumnNumber();
-            return lineDiff != 0 ? lineDiff : (colDiff != 0 ? colDiff : a.name().compareTo(b.name()));
-        }).map(a -> "line " + a.sourceLocation().toString().substring(1) + " [" + a.name() + "]").toList();
-        throw new VerificationException("Found ambiguous reference to [" + ua.name() + "]; " + "matches any of " + refs);
+            return lineDiff != 0 ? lineDiff : (colDiff != 0 ? colDiff : a.displayName().compareTo(b.displayName()));
+        }).map(a -> "line " + a.sourceLocation().toString().substring(1) + " [" + a.displayName() + "]").toList();
+        throw new VerificationException("Found ambiguous reference to [" + ua.qualifiedName() + "]; " + "matches any of " + refs);
     }
 }

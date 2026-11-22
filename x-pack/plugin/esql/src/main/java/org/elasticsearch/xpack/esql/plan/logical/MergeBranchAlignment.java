@@ -18,6 +18,7 @@ import org.elasticsearch.xpack.esql.core.type.TypeConflictedField;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -61,7 +62,7 @@ public final class MergeBranchAlignment {
     private static LogicalPlan alignBranch(MergePlan merge, LogicalPlan branch) {
         List<Alias> fills = nullFills(merge.output(), branch);
         LogicalPlan filled = fills.isEmpty() ? branch : new Eval(branch.source(), branch, fills);
-        return projectToColumns(filled, Expressions.names(merge.output()));
+        return projectToColumns(filled, Expressions.displayNames(merge.output()));
     }
 
     /**
@@ -69,10 +70,10 @@ public final class MergeBranchAlignment {
      * {@link #nullFill}.
      */
     public static List<Alias> nullFills(List<Attribute> mergeOutput, LogicalPlan branch) {
-        Set<String> branchNames = branch.outputSet().names();
+        Set<String> branchNames = new HashSet<>(Expressions.displayNames(branch.output()));
         List<Alias> fills = new ArrayList<>();
         for (Attribute column : mergeOutput) {
-            if (branchNames.contains(column.name()) == false) {
+            if (branchNames.contains(column.displayName()) == false) {
                 fills.add(nullFill(branch.source(), column));
             }
         }
@@ -94,7 +95,7 @@ public final class MergeBranchAlignment {
         }
         List<Attribute> columns = new ArrayList<>(mergeOutput.size());
         for (Attribute column : mergeOutput) {
-            columns.add(byName.get(column.name()));
+            columns.add(byName.get(column.displayName()));
         }
         return columns;
     }
@@ -112,7 +113,7 @@ public final class MergeBranchAlignment {
      * {@code $$field$converted_to$type} cast) stays invisible to the removal of synthetic attributes from the query's output.
      */
     private static Alias nullFill(Source source, Attribute column) {
-        return new Alias(source, column.name(), new Literal(source, null, nullFillType(column)), null, column.synthetic());
+        return new Alias(source, column.displayName(), new Literal(source, null, nullFillType(column)), null, column.synthetic());
     }
 
     /**
@@ -145,7 +146,7 @@ public final class MergeBranchAlignment {
      * node in the branch's plan.
      */
     private static LogicalPlan projectToColumns(LogicalPlan branch, List<String> mergeColumns) {
-        if (branch instanceof Project && Expressions.names(branch.output()).equals(mergeColumns)) {
+        if (branch instanceof Project && Expressions.displayNames(branch.output()).equals(mergeColumns)) {
             return branch;
         }
         if (mergeColumns.isEmpty()) {
@@ -180,8 +181,8 @@ public final class MergeBranchAlignment {
     private static Map<String, Attribute> attributesByName(List<Attribute> branchOutput) {
         Map<String, Attribute> byName = HashMap.newHashMap(branchOutput.size());
         for (Attribute attr : branchOutput) {
-            Attribute previous = byName.put(attr.name(), attr);
-            assert previous == null : "duplicate attribute name [" + attr.name() + "] in merge branch output " + branchOutput;
+            Attribute previous = byName.put(attr.displayName(), attr);
+            assert previous == null : "duplicate attribute name [" + attr.displayName() + "] in merge branch output " + branchOutput;
         }
         return byName;
     }

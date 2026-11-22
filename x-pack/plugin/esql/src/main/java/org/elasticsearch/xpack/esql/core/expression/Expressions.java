@@ -69,11 +69,11 @@ public final class Expressions {
         }
         Map<String, Attribute> existingByName = HashMap.newHashMap(existingOutput.size());
         for (Attribute attr : existingOutput) {
-            existingByName.put(attr.name(), attr);
+            existingByName.put(attr.displayName(), attr);
         }
         List<Attribute> list = new ArrayList<>(named.size());
         for (NamedExpression exp : named) {
-            Attribute existing = existingByName.get(exp.name());
+            Attribute existing = existingByName.get(columnName(exp));
             NameId id = existing != null ? existing.id() : new NameId();
             Attribute refAttr = switch (exp) {
                 case FieldAttribute fa when fa.field() instanceof TypeConflictedField tcf ->
@@ -81,7 +81,7 @@ public final class Expressions {
                     tcf.isSingleTypePotentiallyUnmapped()
                         ? new ReferenceAttribute(
                             fa.source(),
-                            null,
+                            fa.qualifier(),
                             fa.name(),
                             tcf.singleMappedTypeWidened(),
                             fa.nullable(),
@@ -116,7 +116,15 @@ public final class Expressions {
                     id,
                     xa.synthetic()
                 );
-                default -> new ReferenceAttribute(exp.source(), null, exp.name(), exp.dataType(), exp.nullable(), id, exp.synthetic());
+                default -> new ReferenceAttribute(
+                    exp.source(),
+                    exp instanceof Attribute attribute ? attribute.qualifier() : null,
+                    exp.name(),
+                    exp.dataType(),
+                    exp.nullable(),
+                    id,
+                    exp.synthetic()
+                );
             };
             list.add(refAttr);
         }
@@ -311,6 +319,20 @@ public final class Expressions {
             names.add(name(ex));
         }
 
+        return names;
+    }
+
+    /** The name of the column {@code expression} produces: {@link Attribute#displayName()} for an attribute, else its name. */
+    public static String columnName(NamedExpression expression) {
+        return expression instanceof Attribute attribute ? attribute.displayName() : expression.name();
+    }
+
+    /** The {@link Attribute#displayName()} of each attribute, the names of the columns they are. */
+    public static List<String> displayNames(Collection<? extends Attribute> attributes) {
+        List<String> names = new ArrayList<>(attributes.size());
+        for (Attribute attribute : attributes) {
+            names.add(attribute.displayName());
+        }
         return names;
     }
 

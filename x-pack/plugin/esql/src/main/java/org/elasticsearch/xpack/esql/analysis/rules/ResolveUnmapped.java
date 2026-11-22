@@ -661,10 +661,16 @@ public class ResolveUnmapped extends ParameterizedRule<LogicalPlan, LogicalPlan,
                 collectUnresolvedLeftKeys(sj, new HashSet<>(Expressions.names(sj.left().output())), sink);
             }
         } else {
+            // a column is named by its display name, and a reference with a qualifier the children carry names one of their
+            // columns, never a field of the source
             Set<String> childOutputNames = new HashSet<>();
+            Set<String> childQualifiers = new HashSet<>();
             for (LogicalPlan child : node.children()) {
                 for (Attribute a : child.output()) {
-                    childOutputNames.add(a.name());
+                    childOutputNames.add(a.displayName());
+                    if (a.qualifier() != null) {
+                        childQualifiers.add(a.qualifier());
+                    }
                 }
             }
             // The nested field that NESTED_EXPAND names, or that a NESTED_ANY predicate reads, binds to the private nested scope that the
@@ -685,7 +691,8 @@ public class ResolveUnmapped extends ParameterizedRule<LogicalPlan, LogicalPlan,
                 }
                 expr.forEachUp(UnresolvedAttribute.class, ua -> {
                     if (childOutputNames.contains(ua.name()) == false
-                        && (boundToNestedScope.contains(ua) && childOutputNames.contains(NestedScopeField.PREFIX + ua.name())) == false) {
+                        && (boundToNestedScope.contains(ua) && childOutputNames.contains(NestedScopeField.PREFIX + ua.name())) == false
+                        && (ua.qualifier() == null || childQualifiers.contains(ua.qualifier()) == false)) {
                         sink.accept(ua);
                     }
                 });
