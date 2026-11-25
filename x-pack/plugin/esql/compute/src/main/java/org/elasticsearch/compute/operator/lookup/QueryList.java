@@ -16,6 +16,7 @@ import org.apache.lucene.search.MatchAllDocsQuery;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.util.BytesRef;
 import org.elasticsearch.common.geo.ShapeRelation;
+import org.elasticsearch.common.lucene.search.Queries;
 import org.elasticsearch.compute.data.Block;
 import org.elasticsearch.compute.data.BooleanBlock;
 import org.elasticsearch.compute.data.BytesRefBlock;
@@ -129,6 +130,14 @@ public abstract class QueryList implements LookupEnrichQueryGenerator {
         Block inputBlock,
         SearchExecutionContext searchExecutionContext
     );
+
+    /**
+     * One query matching any value of any position of {@code block}: a lookup of many keys at once, as the set query of
+     * the field, rather than a query per position.
+     */
+    public Query termsQuery(Block block, SearchExecutionContext searchExecutionContext) {
+        throw new UnsupportedOperationException("[" + getClass().getSimpleName() + "] has no query over every value of a block");
+    }
 
     private Query getOrComputeSingleValueFilter(SearchExecutionContext searchExecutionContext) {
         if (singleValueFilterComputed == false) {
@@ -289,6 +298,18 @@ public abstract class QueryList implements LookupEnrichQueryGenerator {
                     yield field.termsQuery(terms, searchExecutionContext);
                 }
             };
+        }
+
+        @Override
+        public Query termsQuery(Block block, SearchExecutionContext searchExecutionContext) {
+            List<Object> terms = new ArrayList<>(block.getTotalValueCount());
+            for (int p = 0; p < block.getPositionCount(); p++) {
+                int first = block.getFirstValueIndex(p);
+                for (int v = first; v < first + block.getValueCount(p); v++) {
+                    terms.add(blockValueReader.apply(block, v));
+                }
+            }
+            return terms.isEmpty() ? Queries.NO_DOCS_INSTANCE : field.termsQuery(terms, searchExecutionContext);
         }
     }
 

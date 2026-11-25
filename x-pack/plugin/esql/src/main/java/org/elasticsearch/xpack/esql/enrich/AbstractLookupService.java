@@ -280,7 +280,8 @@ public abstract class AbstractLookupService<R extends AbstractLookupService.Requ
     protected abstract LookupResponse readLookupResponse(StreamInput in, BlockFactory blockFactory, ThreadContext threadContext)
         throws IOException;
 
-    protected static QueryList termQueryList(MappedFieldType field, AliasFilter aliasFilter, int channelOffset, DataType inputDataType) {
+    /** The term queries of {@code field} for values of {@code inputDataType}, each decoded as the field expects. */
+    public static QueryList termQueryList(MappedFieldType field, AliasFilter aliasFilter, int channelOffset, DataType inputDataType) {
         return switch (inputDataType) {
             case IP -> QueryList.ipTermQueryList(field, aliasFilter, channelOffset);
             case DATETIME -> QueryList.dateTermQueryList(field, aliasFilter, channelOffset);

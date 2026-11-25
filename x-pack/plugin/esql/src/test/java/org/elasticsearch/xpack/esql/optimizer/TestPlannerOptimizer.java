@@ -93,6 +93,13 @@ public class TestPlannerOptimizer {
     }
 
     /**
+     * The data node's plan of a logical plan the test built from optimized parts, for plans no query text produces yet.
+     */
+    public PhysicalPlan plan(LogicalPlan optimized, SearchStats stats) {
+        return optimizedPlan(mapper.map(new Versioned<>(optimized, analyzer.context().minimumVersion())), stats);
+    }
+
+    /**
      * Builds the distributed physical plan before it is split into coordinator and data-node plans.
      * This exposes the same boundary used by {@link PlannerUtils#breakPlanBetweenCoordinatorAndDataNode} to planner tests.
      */
