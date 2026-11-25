@@ -38,6 +38,7 @@ public class GrammarInDevelopmentParsingTests extends ESTestCase {
     }
 
     public void testDevelopmentMatch() throws Exception {
+        assumeFalse("MATCH is the graph command of the esql_graph feature flag", EsqlCapabilities.Cap.GRAPH_MATCH.isEnabled());
         parse("row a = 1 | match foo", "match");
     }
 

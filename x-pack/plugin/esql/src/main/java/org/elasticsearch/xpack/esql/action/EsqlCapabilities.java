@@ -17,6 +17,7 @@ import org.elasticsearch.rest.action.admin.cluster.RestNodesCapabilitiesAction;
 import org.elasticsearch.xpack.esql.expression.function.EsqlFunctionRegistry;
 import org.elasticsearch.xpack.esql.expression.function.FunctionDefinition;
 import org.elasticsearch.xpack.esql.optimizer.rules.logical.ReplaceStatsFilteredOrNullAggWithEval;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphMatch;
 import org.elasticsearch.xpack.esql.plan.logical.promql.PromqlCommand;
 import org.elasticsearch.xpack.esql.plugin.EsqlFeatures;
 import org.elasticsearch.xpack.esql.plugin.EsqlPlugin;
@@ -5484,6 +5485,46 @@ public class EsqlCapabilities {
          * See <a href="https://github.com/elastic/elasticsearch/issues/160616">#160616</a>.
          */
         FIX_SCORE_FILTER_PUSHDOWN,
+
+        /**
+         * The {@code GRAPH} source command and the {@code MATCH} command: graph patterns over node and edge sources.
+         * Behind the {@code esql_graph} feature flag, which also gates the grammar.
+         */
+        GRAPH_MATCH(GraphMatch.FEATURE_FLAG),
+
+        /**
+         * {@code DESCRIBE} over a graph and over {@code MATCH}: the columns of every node and edge type, what the graph
+         * declares them as, and the fields, units and intervals of the columns {@code MATCH} copies.
+         */
+        DESCRIBE_GRAPH(GraphMatch.FEATURE_FLAG),
+
+        /**
+         * {@code IN (subquery)} inside a {@code MATCH} pattern, read once before the walk.
+         */
+        GRAPH_PATTERN_SUBQUERY(GraphMatch.FEATURE_FLAG),
+
+        /**
+         * Several types on one {@code MATCH} edge, {@code VIA a, b}, and the {@code _type} and {@code _target} columns
+         * of a named edge.
+         */
+        GRAPH_EDGE_TYPES(GraphMatch.FEATURE_FLAG),
+
+        /**
+         * {@code MATCH ... WITH {"output": "edges"}}: the edges of a neighbourhood, and its hubs with their edge count.
+         */
+        GRAPH_EDGES_OUTPUT(GraphMatch.FEATURE_FLAG),
+
+        /**
+         * A {@code WHERE} in a {@code MATCH} pattern that names the elements before its own, {@code TO account AS b WHERE b.risk < a.risk},
+         * checked while walking.
+         */
+        GRAPH_CONDITIONS_ACROSS_ELEMENTS(GraphMatch.FEATURE_FLAG),
+
+        /**
+         * A graph read as a table, {@code FROM graph | …}, is its edge list: {@code _src}, {@code _dst}, {@code _type},
+         * {@code _target} and the columns of its edge sources.
+         */
+        GRAPH_EDGE_LIST(GraphMatch.FEATURE_FLAG),
 
         // Last capability should still have a comma for fewer merge conflicts when adding new ones :)
         // This comment prevents the semicolon from being on the previous capability when Spotless formats the file.

@@ -1087,6 +1087,130 @@ public interface EsqlBaseParserListener extends ParseTreeListener {
    */
   void exitDenseVectorLiteralInput(EsqlBaseParser.DenseVectorLiteralInputContext ctx);
   /**
+   * Enter a parse tree produced by {@link EsqlBaseParser#graphCommand}.
+   * @param ctx the parse tree
+   */
+  void enterGraphCommand(EsqlBaseParser.GraphCommandContext ctx);
+  /**
+   * Exit a parse tree produced by {@link EsqlBaseParser#graphCommand}.
+   * @param ctx the parse tree
+   */
+  void exitGraphCommand(EsqlBaseParser.GraphCommandContext ctx);
+  /**
+   * Enter a parse tree produced by the {@code graphNode}
+   * labeled alternative in {@link EsqlBaseParser#graphElement}.
+   * @param ctx the parse tree
+   */
+  void enterGraphNode(EsqlBaseParser.GraphNodeContext ctx);
+  /**
+   * Exit a parse tree produced by the {@code graphNode}
+   * labeled alternative in {@link EsqlBaseParser#graphElement}.
+   * @param ctx the parse tree
+   */
+  void exitGraphNode(EsqlBaseParser.GraphNodeContext ctx);
+  /**
+   * Enter a parse tree produced by the {@code graphEdge}
+   * labeled alternative in {@link EsqlBaseParser#graphElement}.
+   * @param ctx the parse tree
+   */
+  void enterGraphEdge(EsqlBaseParser.GraphEdgeContext ctx);
+  /**
+   * Exit a parse tree produced by the {@code graphEdge}
+   * labeled alternative in {@link EsqlBaseParser#graphElement}.
+   * @param ctx the parse tree
+   */
+  void exitGraphEdge(EsqlBaseParser.GraphEdgeContext ctx);
+  /**
+   * Enter a parse tree produced by {@link EsqlBaseParser#graphName}.
+   * @param ctx the parse tree
+   */
+  void enterGraphName(EsqlBaseParser.GraphNameContext ctx);
+  /**
+   * Exit a parse tree produced by {@link EsqlBaseParser#graphName}.
+   * @param ctx the parse tree
+   */
+  void exitGraphName(EsqlBaseParser.GraphNameContext ctx);
+  /**
+   * Enter a parse tree produced by {@link EsqlBaseParser#graphColumn}.
+   * @param ctx the parse tree
+   */
+  void enterGraphColumn(EsqlBaseParser.GraphColumnContext ctx);
+  /**
+   * Exit a parse tree produced by {@link EsqlBaseParser#graphColumn}.
+   * @param ctx the parse tree
+   */
+  void exitGraphColumn(EsqlBaseParser.GraphColumnContext ctx);
+  /**
+   * Enter a parse tree produced by {@link EsqlBaseParser#matchCommand}.
+   * @param ctx the parse tree
+   */
+  void enterMatchCommand(EsqlBaseParser.MatchCommandContext ctx);
+  /**
+   * Exit a parse tree produced by {@link EsqlBaseParser#matchCommand}.
+   * @param ctx the parse tree
+   */
+  void exitMatchCommand(EsqlBaseParser.MatchCommandContext ctx);
+  /**
+   * Enter a parse tree produced by {@link EsqlBaseParser#matchGraph}.
+   * @param ctx the parse tree
+   */
+  void enterMatchGraph(EsqlBaseParser.MatchGraphContext ctx);
+  /**
+   * Exit a parse tree produced by {@link EsqlBaseParser#matchGraph}.
+   * @param ctx the parse tree
+   */
+  void exitMatchGraph(EsqlBaseParser.MatchGraphContext ctx);
+  /**
+   * Enter a parse tree produced by {@link EsqlBaseParser#matchMode}.
+   * @param ctx the parse tree
+   */
+  void enterMatchMode(EsqlBaseParser.MatchModeContext ctx);
+  /**
+   * Exit a parse tree produced by {@link EsqlBaseParser#matchMode}.
+   * @param ctx the parse tree
+   */
+  void exitMatchMode(EsqlBaseParser.MatchModeContext ctx);
+  /**
+   * Enter a parse tree produced by {@link EsqlBaseParser#matchStart}.
+   * @param ctx the parse tree
+   */
+  void enterMatchStart(EsqlBaseParser.MatchStartContext ctx);
+  /**
+   * Exit a parse tree produced by {@link EsqlBaseParser#matchStart}.
+   * @param ctx the parse tree
+   */
+  void exitMatchStart(EsqlBaseParser.MatchStartContext ctx);
+  /**
+   * Enter a parse tree produced by {@link EsqlBaseParser#matchStep}.
+   * @param ctx the parse tree
+   */
+  void enterMatchStep(EsqlBaseParser.MatchStepContext ctx);
+  /**
+   * Exit a parse tree produced by {@link EsqlBaseParser#matchStep}.
+   * @param ctx the parse tree
+   */
+  void exitMatchStep(EsqlBaseParser.MatchStepContext ctx);
+  /**
+   * Enter a parse tree produced by {@link EsqlBaseParser#matchEdge}.
+   * @param ctx the parse tree
+   */
+  void enterMatchEdge(EsqlBaseParser.MatchEdgeContext ctx);
+  /**
+   * Exit a parse tree produced by {@link EsqlBaseParser#matchEdge}.
+   * @param ctx the parse tree
+   */
+  void exitMatchEdge(EsqlBaseParser.MatchEdgeContext ctx);
+  /**
+   * Enter a parse tree produced by {@link EsqlBaseParser#matchNode}.
+   * @param ctx the parse tree
+   */
+  void enterMatchNode(EsqlBaseParser.MatchNodeContext ctx);
+  /**
+   * Exit a parse tree produced by {@link EsqlBaseParser#matchNode}.
+   * @param ctx the parse tree
+   */
+  void exitMatchNode(EsqlBaseParser.MatchNodeContext ctx);
+  /**
    * Enter a parse tree produced by the {@code matchExpression}
    * labeled alternative in {@link EsqlBaseParser#booleanExpression}.
    * @param ctx the parse tree

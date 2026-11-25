@@ -659,6 +659,80 @@ public interface EsqlBaseParserVisitor<T> extends ParseTreeVisitor<T> {
    */
   T visitDenseVectorLiteralInput(EsqlBaseParser.DenseVectorLiteralInputContext ctx);
   /**
+   * Visit a parse tree produced by {@link EsqlBaseParser#graphCommand}.
+   * @param ctx the parse tree
+   * @return the visitor result
+   */
+  T visitGraphCommand(EsqlBaseParser.GraphCommandContext ctx);
+  /**
+   * Visit a parse tree produced by the {@code graphNode}
+   * labeled alternative in {@link EsqlBaseParser#graphElement}.
+   * @param ctx the parse tree
+   * @return the visitor result
+   */
+  T visitGraphNode(EsqlBaseParser.GraphNodeContext ctx);
+  /**
+   * Visit a parse tree produced by the {@code graphEdge}
+   * labeled alternative in {@link EsqlBaseParser#graphElement}.
+   * @param ctx the parse tree
+   * @return the visitor result
+   */
+  T visitGraphEdge(EsqlBaseParser.GraphEdgeContext ctx);
+  /**
+   * Visit a parse tree produced by {@link EsqlBaseParser#graphName}.
+   * @param ctx the parse tree
+   * @return the visitor result
+   */
+  T visitGraphName(EsqlBaseParser.GraphNameContext ctx);
+  /**
+   * Visit a parse tree produced by {@link EsqlBaseParser#graphColumn}.
+   * @param ctx the parse tree
+   * @return the visitor result
+   */
+  T visitGraphColumn(EsqlBaseParser.GraphColumnContext ctx);
+  /**
+   * Visit a parse tree produced by {@link EsqlBaseParser#matchCommand}.
+   * @param ctx the parse tree
+   * @return the visitor result
+   */
+  T visitMatchCommand(EsqlBaseParser.MatchCommandContext ctx);
+  /**
+   * Visit a parse tree produced by {@link EsqlBaseParser#matchGraph}.
+   * @param ctx the parse tree
+   * @return the visitor result
+   */
+  T visitMatchGraph(EsqlBaseParser.MatchGraphContext ctx);
+  /**
+   * Visit a parse tree produced by {@link EsqlBaseParser#matchMode}.
+   * @param ctx the parse tree
+   * @return the visitor result
+   */
+  T visitMatchMode(EsqlBaseParser.MatchModeContext ctx);
+  /**
+   * Visit a parse tree produced by {@link EsqlBaseParser#matchStart}.
+   * @param ctx the parse tree
+   * @return the visitor result
+   */
+  T visitMatchStart(EsqlBaseParser.MatchStartContext ctx);
+  /**
+   * Visit a parse tree produced by {@link EsqlBaseParser#matchStep}.
+   * @param ctx the parse tree
+   * @return the visitor result
+   */
+  T visitMatchStep(EsqlBaseParser.MatchStepContext ctx);
+  /**
+   * Visit a parse tree produced by {@link EsqlBaseParser#matchEdge}.
+   * @param ctx the parse tree
+   * @return the visitor result
+   */
+  T visitMatchEdge(EsqlBaseParser.MatchEdgeContext ctx);
+  /**
+   * Visit a parse tree produced by {@link EsqlBaseParser#matchNode}.
+   * @param ctx the parse tree
+   * @return the visitor result
+   */
+  T visitMatchNode(EsqlBaseParser.MatchNodeContext ctx);
+  /**
    * Visit a parse tree produced by the {@code matchExpression}
    * labeled alternative in {@link EsqlBaseParser#booleanExpression}.
    * @param ctx the parse tree

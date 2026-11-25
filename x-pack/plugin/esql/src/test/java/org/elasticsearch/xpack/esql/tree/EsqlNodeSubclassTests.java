@@ -81,6 +81,9 @@ import org.elasticsearch.xpack.esql.plan.logical.Grok;
 import org.elasticsearch.xpack.esql.plan.logical.LogicalPlan;
 import org.elasticsearch.xpack.esql.plan.logical.UnionAll;
 import org.elasticsearch.xpack.esql.plan.logical.UnmappedFieldsPattern;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphMatch;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphPattern;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphRelation;
 import org.elasticsearch.xpack.esql.plan.logical.inference.DenseVector;
 import org.elasticsearch.xpack.esql.plan.logical.join.AntiJoin;
 import org.elasticsearch.xpack.esql.plan.logical.join.InlineJoin;
@@ -721,6 +724,48 @@ public class EsqlNodeSubclassTests<T extends B, B extends Node<B>> extends NodeS
         if (argClass == UnmappedFieldsPattern.class) {
             // UnmappedFieldsPattern is final; cannot be mocked
             return randomBoolean() ? UnmappedFieldsPattern.ALL : UnmappedFieldsPattern.NONE;
+        }
+
+        if (argClass == GraphRelation.NodeDef.class) {
+            return new GraphRelation.NodeDef(Source.EMPTY, randomIdentifier(), randomIdentifier());
+        }
+        if (argClass == GraphRelation.EdgeDef.class) {
+            return new GraphRelation.EdgeDef(
+                Source.EMPTY,
+                randomIdentifier(),
+                randomIdentifier(),
+                randomIdentifier(),
+                randomIdentifier(),
+                List.of(randomIdentifier()),
+                randomBoolean() ? null : randomIdentifier()
+            );
+        }
+        if (argClass == GraphPattern.class) {
+            return new GraphPattern(
+                randomFrom(GraphPattern.Mode.values()),
+                null,
+                List.of(new GraphPattern.NodePattern(Source.EMPTY, randomIdentifier(), randomIdentifier(), null)),
+                List.of(),
+                List.of()
+            );
+        }
+        if (argClass == GraphMatch.NodeBinding.class) {
+            return new GraphMatch.NodeBinding(randomIdentifier(), randomIdentifier(), randomIdentifier(), randomBoolean(), randomInt(3));
+        }
+        if (argClass == GraphMatch.EdgeBinding.class) {
+            GraphMatch.EdgeType type = new GraphMatch.EdgeType(
+                randomIdentifier(),
+                randomIdentifier(),
+                randomIdentifier(),
+                randomIdentifier(),
+                List.of(randomIdentifier()),
+                null,
+                randomInt(3)
+            );
+            return new GraphMatch.EdgeBinding(randomIdentifier(), List.of(type), randomFrom(GraphPattern.Direction.values()), 1, 1, false);
+        }
+        if (argClass == GraphMatch.OutputColumn.class) {
+            return new GraphMatch.OutputColumn(randomFrom(GraphMatch.ColumnKind.values()), randomInt(3), randomIdentifier());
         }
 
         if (argClass == DatasetMapping.class) {

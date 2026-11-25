@@ -51,8 +51,28 @@ public class ReservedKeywordsDocsTests extends ESTestCase {
      * {@code INLINESTATS} is the deprecated spelling of {@code INLINE STATS}. {@code DEFAULT} only lexes inside
      * {@code FILLNULL_MODE}, which is entered after a {@code FILLNULL} token, so {@code default} is an ordinary identifier at
      * the top level and is not reserved.
+     * The keywords of {@code GRAPH} and {@code MATCH} only lex inside the modes of these commands, which are behind the
+     * {@code esql_graph} feature flag.
      */
-    private static final Set<String> TOKENS_BLACKLIST = Set.of("DEFAULT", "INLINESTATS", "UNKNOWN_CMD");
+    private static final Set<String> TOKENS_BLACKLIST = Set.of(
+        "ALL",
+        "ANY",
+        "BOTH",
+        "DEFAULT",
+        "EDGE",
+        "HOPS",
+        "INCOMING",
+        "INLINESTATS",
+        "MAX",
+        "MIN",
+        "NODE",
+        "OUTGOING",
+        "SHORTEST",
+        "TIME",
+        "TO",
+        "UNKNOWN_CMD",
+        "VIA"
+    );
     /**
      * Keywords grouped by introduction version, in display order.
      * {@code null} is the 9.0 base.

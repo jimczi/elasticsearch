@@ -48,6 +48,7 @@ sourceCommand
     | {this.isDevVersion()}? explainCommand
     | {EsqlCapabilities.Cap.EXTERNAL_COMMAND.isEnabled()}? externalCommand
     | {EsqlCapabilities.Cap.EQL_COMMAND.isEnabled()}? eqlCommand
+    | {EsqlCapabilities.Cap.GRAPH_MATCH.isEnabled()}? graphCommand
     ;
 
 processingCommand
@@ -88,6 +89,7 @@ processingCommand
     | dedupCommand
     | {this.isDevVersion()}? intoCommand
     | {EsqlCapabilities.Cap.NESTED_EXPAND.isEnabled()}? nestedExpandCommand
+    | {EsqlCapabilities.Cap.GRAPH_MATCH.isEnabled()}? matchCommand
     ;
 
 whereCommand
@@ -144,6 +146,7 @@ subquerySourceCommand
     | rowCommand
     | timeSeriesCommand
     | {EsqlCapabilities.Cap.EQL_COMMAND.isEnabled()}? eqlCommand
+    | {EsqlCapabilities.Cap.GRAPH_MATCH.isEnabled()}? graphCommand
     ;
 
 indexPattern
@@ -494,4 +497,67 @@ denseVectorNaming
     : targetField=qualifiedName ASSIGN                      # denseVectorTargetName
     | suffixKeyword=identifier ASSIGN suffix=string ON      # denseVectorSuffix
     | (targetField=qualifiedName ASSIGN)? literalInput=string  # denseVectorLiteralInput
+    ;
+
+graphCommand
+    : DEV_GRAPH graphElement+
+    ;
+
+graphElement
+    : GRAPH_NODE label=graphName source=subquery KEY key=graphColumn                                     #graphNode
+    | GRAPH_EDGE label=graphName (srcLabel=graphName ARROW dstLabel=graphName)? source=subquery
+        ON srcKey=graphColumn ARROW dstKeys+=graphColumn (COMMA dstKeys+=graphColumn)*
+        (GRAPH_TIME time=graphColumn)?                                                                   #graphEdge
+    ;
+
+// the words of GRAPH can still name a label or a column
+graphName
+    : identifier
+    | GRAPH_NODE
+    | GRAPH_EDGE
+    | GRAPH_TIME
+    ;
+
+graphColumn
+    : qualifiedName
+    | GRAPH_NODE
+    | GRAPH_EDGE
+    | GRAPH_TIME
+    ;
+
+// with a graph named, the rows piped in start the walk: ON names their column that holds the key of the first node
+matchCommand
+    : DEV_MATCH graph=matchGraph? routes=matchMode? MATCH_FROM start=matchStart matchStep+
+        (BY by+=qualifiedName (COMMA by+=qualifiedName)*)? commandNamedParameters
+    ;
+
+// a graph name is shorthand for a subquery that only reads it: `MATCH g` is the same as `MATCH (FROM g)`
+matchGraph
+    : subquery
+    | indexString
+    ;
+
+// which routes come back from a step with HOPS
+matchMode
+    : MATCH_ANY
+    | MATCH_SHORTEST
+    | MATCH_ALL
+    | (MATCH_MIN | MATCH_MAX) LP cost=booleanExpression RP
+    ;
+
+matchStart
+    : label=identifier (ON seed=qualifiedName)? (AS name=identifier)? (WHERE where=booleanExpression)?
+    ;
+
+matchStep
+    : MATCH_VIA matchEdge MATCH_TO matchNode
+    ;
+
+matchEdge
+    : direction=(MATCH_OUTGOING | MATCH_INCOMING | MATCH_BOTH)? labels+=identifier (COMMA labels+=identifier)*
+        (AS name=identifier)? (MATCH_HOPS LP min=INTEGER_LITERAL COMMA max=INTEGER_LITERAL RP)? (WHERE where=booleanExpression)?
+    ;
+
+matchNode
+    : label=identifier (AS name=identifier)? (WHERE where=booleanExpression)?
     ;

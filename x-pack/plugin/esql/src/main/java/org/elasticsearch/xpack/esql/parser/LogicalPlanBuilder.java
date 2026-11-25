@@ -57,6 +57,7 @@ import org.elasticsearch.xpack.esql.eql.EqlRequests;
 import org.elasticsearch.xpack.esql.expression.AnyParam;
 import org.elasticsearch.xpack.esql.expression.Order;
 import org.elasticsearch.xpack.esql.expression.UnresolvedNamePattern;
+import org.elasticsearch.xpack.esql.expression.function.UnresolvedFunction;
 import org.elasticsearch.xpack.esql.expression.predicate.Predicates;
 import org.elasticsearch.xpack.esql.expression.predicate.logical.BinaryLogic;
 import org.elasticsearch.xpack.esql.expression.predicate.logical.Not;
@@ -119,6 +120,10 @@ import org.elasticsearch.xpack.esql.plan.logical.UnresolvedRelation;
 import org.elasticsearch.xpack.esql.plan.logical.UriParts;
 import org.elasticsearch.xpack.esql.plan.logical.UserAgent;
 import org.elasticsearch.xpack.esql.plan.logical.fuse.Fuse;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphMatch;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphPattern;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphRelation;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphSubqueryIn;
 import org.elasticsearch.xpack.esql.plan.logical.inference.Completion;
 import org.elasticsearch.xpack.esql.plan.logical.inference.DenseVector;
 import org.elasticsearch.xpack.esql.plan.logical.inference.InferencePlan;
@@ -593,6 +598,8 @@ public class LogicalPlanBuilder extends ExpressionBuilder {
             return visitEqlCommand(ctx.eqlCommand());
         } else if (ctx.rowCommand() != null) {
             return visitRowCommand(ctx.rowCommand());
+        } else if (ctx.graphCommand() != null) {
+            return visitGraphCommand(ctx.graphCommand());
         } else {
             throw new IllegalStateException("Unexpected subquery source command: " + ctx.getText());
         }
@@ -2712,4 +2719,259 @@ public class LogicalPlanBuilder extends ExpressionBuilder {
             return Literal.timeDuration(source, scrapeInterval);
         }
     }
+
+    @Override
+    public LogicalPlan visitGraphCommand(EsqlBaseParser.GraphCommandContext ctx) {
+        List<GraphRelation.NodeDef> nodes = new ArrayList<>();
+        List<GraphRelation.EdgeDef> edges = new ArrayList<>();
+        List<LogicalPlan> nodeSources = new ArrayList<>();
+        List<LogicalPlan> edgeSources = new ArrayList<>();
+        Set<String> labels = new HashSet<>();
+        List<String> nodeLabels = ctx.graphElement()
+            .stream()
+            .filter(EsqlBaseParser.GraphNodeContext.class::isInstance)
+            .map(e -> graphName(((EsqlBaseParser.GraphNodeContext) e).label))
+            .toList();
+        for (EsqlBaseParser.GraphElementContext element : ctx.graphElement()) {
+            if (element instanceof EsqlBaseParser.GraphNodeContext node) {
+                String label = graphName(node.label);
+                if (labels.add(label) == false) {
+                    throw new ParsingException(source(node), "duplicate graph label [{}]", label);
+                }
+                nodes.add(new GraphRelation.NodeDef(source(node), label, graphColumn(node.key)));
+                nodeSources.add(visitSubquery(node.source));
+            } else if (element instanceof EsqlBaseParser.GraphEdgeContext edge) {
+                String label = graphName(edge.label);
+                if (labels.add(label) == false) {
+                    throw new ParsingException(source(edge), "duplicate graph label [{}]", label);
+                }
+                if (edge.srcLabel == null && nodeLabels.size() != 1) {
+                    throw new ParsingException(
+                        source(edge),
+                        "EDGE [{}] needs the node types it connects, as in EDGE {} source -> target (...),"
+                            + " unless the graph has a single one",
+                        label,
+                        label
+                    );
+                }
+                edges.add(
+                    new GraphRelation.EdgeDef(
+                        source(edge),
+                        label,
+                        edge.srcLabel == null ? nodeLabels.getFirst() : graphName(edge.srcLabel),
+                        edge.dstLabel == null ? nodeLabels.getFirst() : graphName(edge.dstLabel),
+                        graphColumn(edge.srcKey),
+                        edge.dstKeys.stream().map(this::graphColumn).toList(),
+                        edge.time == null ? null : graphColumn(edge.time)
+                    )
+                );
+                edgeSources.add(visitSubquery(edge.source));
+            }
+        }
+        if (edges.isEmpty()) {
+            throw new ParsingException(source(ctx), "GRAPH requires at least one EDGE");
+        }
+        List<LogicalPlan> children = new ArrayList<>(nodeSources);
+        children.addAll(edgeSources);
+        return new GraphRelation(source(ctx), children, nodes, edges);
+    }
+
+    private String graphName(EsqlBaseParser.GraphNameContext ctx) {
+        return ctx.identifier() != null ? visitIdentifier(ctx.identifier()) : ctx.getText();
+    }
+
+    private String graphColumn(EsqlBaseParser.GraphColumnContext ctx) {
+        return ctx.qualifiedName() != null ? visitQualifiedName(ctx.qualifiedName()).name() : ctx.getText();
+    }
+
+    @Override
+    public PlanFactory visitMatchCommand(EsqlBaseParser.MatchCommandContext ctx) {
+        Source source = source(ctx);
+        List<LogicalPlan> subqueries = new ArrayList<>();
+        GraphPattern pattern = graphPattern(ctx, subqueries);
+        MapExpression options = visitCommandNamedParameters(ctx.commandNamedParameters());
+        if (ctx.graph == null) {
+            if (ctx.start.seed != null) {
+                throw new ParsingException(
+                    source(ctx.start),
+                    "FROM {} ON {} starts from the rows coming in, so it needs the graph to walk, as in MATCH graph FROM {} ON {}",
+                    ctx.start.label.getText(),
+                    ctx.start.seed.getText(),
+                    ctx.start.label.getText(),
+                    ctx.start.seed.getText()
+                );
+            }
+            return input -> new GraphMatch(source, input, subqueries, pattern, options);
+        }
+        if (ctx.start.seed == null) {
+            throw new ParsingException(
+                source(ctx.graph),
+                "[{}] is read as the graph to walk, which needs the column to start from, as in MATCH graph FROM {} ON column. "
+                    + "The modes are ANY, SHORTEST, MIN(cost), MAX(cost) and ALL",
+                source(ctx.graph).text(),
+                ctx.start.label.getText()
+            );
+        }
+        LogicalPlan graph = ctx.graph.subquery() != null
+            ? visitSubquery(ctx.graph.subquery())
+            : new UnresolvedRelation(
+                source(ctx.graph),
+                new IndexPattern(source(ctx.graph), visitIndexString(ctx.graph.indexString())),
+                false,
+                emptyList(),
+                IndexMode.STANDARD,
+                null
+            );
+        Attribute seed = visitQualifiedName(ctx.start.seed);
+        return input -> new GraphMatch(source, input, graph, subqueries, seed, pattern, options);
+    }
+
+    /**
+     * The condition of a part of the walk, with each {@code IN (subquery)} replaced by a {@link GraphSubqueryIn} naming the
+     * subquery, which is added to {@code subqueries}: the subquery becomes a child of the {@code MATCH}, see
+     * {@link GraphSubqueryIn}.
+     */
+    @Nullable
+    private Expression patternPredicate(@Nullable EsqlBaseParser.BooleanExpressionContext ctx, List<LogicalPlan> subqueries) {
+        if (ctx == null) {
+            return null;
+        }
+        Expression predicate = expression(ctx);
+        predicate.forEachDown(MultiColumnInSubquery.class, in -> {
+            throw new ParsingException(in.source(), "MATCH supports IN subqueries of a single column, [{}]", in.sourceText());
+        });
+        return predicate.transformUp(InSubquery.class, in -> {
+            subqueries.add(in.subquery());
+            return new GraphSubqueryIn(in.source(), in.value(), subqueries.size() - 1);
+        });
+    }
+
+    private GraphPattern graphPattern(EsqlBaseParser.MatchCommandContext ctx, List<LogicalPlan> subqueries) {
+        List<GraphPattern.NodePattern> nodes = new ArrayList<>();
+        List<GraphPattern.EdgePattern> edges = new ArrayList<>();
+        Set<String> names = new HashSet<>();
+        nodes.add(
+            new GraphPattern.NodePattern(
+                source(ctx.start),
+                partName(ctx.start.name, names),
+                visitIdentifier(ctx.start.label),
+                patternPredicate(ctx.start.where, subqueries)
+            )
+        );
+        for (EsqlBaseParser.MatchStepContext step : ctx.matchStep()) {
+            EsqlBaseParser.MatchEdgeContext edge = step.matchEdge();
+            GraphPattern.Direction direction = edge.MATCH_INCOMING() != null ? GraphPattern.Direction.IN
+                : edge.MATCH_BOTH() != null ? GraphPattern.Direction.BOTH
+                : GraphPattern.Direction.OUT;
+            boolean quantified = edge.MATCH_HOPS() != null;
+            edges.add(
+                new GraphPattern.EdgePattern(
+                    source(edge),
+                    partName(edge.name, names),
+                    edge.labels.stream().map(this::visitIdentifier).toList(),
+                    direction,
+                    patternPredicate(edge.where, subqueries),
+                    quantified ? hops(edge, edge.min.getText()) : 1,
+                    quantified ? hops(edge, edge.max.getText()) : 1,
+                    quantified
+                )
+            );
+            EsqlBaseParser.MatchNodeContext node = step.matchNode();
+            nodes.add(
+                new GraphPattern.NodePattern(
+                    source(node),
+                    partName(node.name, names),
+                    visitIdentifier(node.label),
+                    patternPredicate(node.where, subqueries)
+                )
+            );
+        }
+        GraphPattern.Mode mode = GraphPattern.Mode.ANY;
+        GraphPattern.Cost cost = null;
+        if (ctx.routes != null) {
+            if (ctx.routes.cost != null) {
+                mode = ctx.routes.MATCH_MIN() != null ? GraphPattern.Mode.MIN : GraphPattern.Mode.MAX;
+                Expression compared = expression(ctx.routes.cost);
+                if (mode == GraphPattern.Mode.MIN && compared instanceof UnresolvedAttribute ua && ua.name().equals(GraphMatch.HOPS)) {
+                    mode = GraphPattern.Mode.SHORTEST;
+                } else {
+                    cost = routeCost(mode, compared, edges);
+                }
+            } else if (ctx.routes.MATCH_SHORTEST() != null) {
+                mode = GraphPattern.Mode.SHORTEST;
+            } else if (ctx.routes.MATCH_ALL() != null) {
+                mode = GraphPattern.Mode.ALL;
+            }
+        }
+        return new GraphPattern(mode, cost, nodes, edges, ctx.by.stream().map(c -> visitQualifiedName(c).name()).distinct().toList());
+    }
+
+    /** The name {@code AS} gives a part, each one once. */
+    @Nullable
+    private String partName(@Nullable EsqlBaseParser.IdentifierContext ctx, Set<String> names) {
+        if (ctx == null) {
+            return null;
+        }
+        String name = visitIdentifier(ctx);
+        if (names.add(name) == false) {
+            throw new ParsingException(source(ctx), "[{}] already names another part of this MATCH", name);
+        }
+        return name;
+    }
+
+    private int hops(EsqlBaseParser.MatchEdgeContext ctx, String text) {
+        try {
+            return Integer.parseInt(text);
+        } catch (NumberFormatException e) {
+            throw new ParsingException(source(ctx), "invalid number of hops [{}]", text);
+        }
+    }
+
+    /**
+     * The cost {@code MIN} or {@code MAX} compares routes by. Only those where one more link never improves a route: with the
+     * others, like the highest total, the best route would go round in circles.
+     */
+    private static GraphPattern.Cost routeCost(GraphPattern.Mode mode, Expression compared, List<GraphPattern.EdgePattern> edges) {
+        String expected = "MIN and MAX compare routes by MIN(SUM(link.field)), MIN(MAX(link.field)), MAX(MIN(link.field)) or MIN(_hops)";
+        if ((compared instanceof UnresolvedFunction) == false) {
+            throw new ParsingException(compared.source(), "{}, found [{}({})]", expected, mode, compared.sourceText());
+        }
+        UnresolvedFunction function = (UnresolvedFunction) compared;
+        GraphPattern.Cost.Function aggregation = switch (function.name().toUpperCase(Locale.ROOT)) {
+            case "SUM" -> GraphPattern.Cost.Function.SUM;
+            case "MIN" -> GraphPattern.Cost.Function.MIN;
+            case "MAX" -> GraphPattern.Cost.Function.MAX;
+            default -> null;
+        };
+        boolean supported = switch (aggregation) {
+            case SUM, MAX -> mode == GraphPattern.Mode.MIN;
+            case MIN -> mode == GraphPattern.Mode.MAX;
+            case null -> false;
+        };
+        if (supported == false
+            || function.children().size() != 1
+            || (function.children().getFirst() instanceof UnresolvedAttribute) == false) {
+            throw new ParsingException(compared.source(), "{}, found [{}({})]", expected, mode, compared.sourceText());
+        }
+        UnresolvedAttribute column = (UnresolvedAttribute) function.children().getFirst();
+        for (GraphPattern.EdgePattern edge : edges) {
+            if (edge.quantified() == false || edge.variable() == null) {
+                continue;
+            }
+            if (edge.variable().equals(column.qualifier())) {
+                return new GraphPattern.Cost(compared.source(), aggregation, edge.variable(), column.name());
+            }
+            if (column.qualifier() == null && column.name().startsWith(edge.variable() + ".")) {
+                String field = column.name().substring(edge.variable().length() + 1);
+                return new GraphPattern.Cost(compared.source(), aggregation, edge.variable(), field);
+            }
+        }
+        throw new ParsingException(
+            column.source(),
+            "the cost of a route is a field of the links of a step with HOPS, named with AS, as in "
+                + "MIN(SUM(hop.field)) ... VIA type AS hop HOPS(1, 3), found [{}]",
+            column.sourceText()
+        );
+    }
+
 }
