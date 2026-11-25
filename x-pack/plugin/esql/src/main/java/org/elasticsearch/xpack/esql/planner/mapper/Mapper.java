@@ -52,7 +52,6 @@ import org.elasticsearch.xpack.esql.plan.logical.join.SubqueryJoin;
 import org.elasticsearch.xpack.esql.plan.logical.local.LocalRelation;
 import org.elasticsearch.xpack.esql.plan.physical.ExchangeExec;
 import org.elasticsearch.xpack.esql.plan.physical.FragmentExec;
-import org.elasticsearch.xpack.esql.plan.physical.HashJoinExec;
 import org.elasticsearch.xpack.esql.plan.physical.IntoExec;
 import org.elasticsearch.xpack.esql.plan.physical.LimitByExec;
 import org.elasticsearch.xpack.esql.plan.physical.LimitExec;
@@ -293,7 +292,7 @@ public class Mapper {
         }
         if (bp instanceof Join join) {
             JoinConfig config = join.config();
-            if (config.type() != JoinTypes.LEFT) {
+            if (config.type() != JoinTypes.LEFT && (config.type() != JoinTypes.INNER || (bp.right() instanceof LocalRelation) == false)) {
                 throw new EsqlIllegalArgumentException("unsupported join type [" + config.type() + "]");
             }
 
@@ -320,15 +319,7 @@ public class Mapper {
             PhysicalPlan right = mapInner(bp.right());
             // if the right is data we can use a hash join directly
             if (right instanceof LocalSourceExec localData) {
-                return new HashJoinExec(
-                    join.source(),
-                    left,
-                    localData,
-                    config.leftFields(),
-                    config.rightFields(),
-                    join.rightOutputFields(),
-                    false
-                );
+                return MapperUtils.hashJoin(join, left, localData);
             }
             if (right instanceof FragmentExec fragment) {
                 boolean isIndexModeLookup = isIndexModeLookup(fragment);

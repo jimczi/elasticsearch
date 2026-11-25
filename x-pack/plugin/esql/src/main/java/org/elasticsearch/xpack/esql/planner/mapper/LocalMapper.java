@@ -36,7 +36,6 @@ import org.elasticsearch.xpack.esql.plan.logical.join.JoinTypes;
 import org.elasticsearch.xpack.esql.plan.logical.local.LocalRelation;
 import org.elasticsearch.xpack.esql.plan.physical.EsSourceExec;
 import org.elasticsearch.xpack.esql.plan.physical.FragmentExec;
-import org.elasticsearch.xpack.esql.plan.physical.HashJoinExec;
 import org.elasticsearch.xpack.esql.plan.physical.LimitByExec;
 import org.elasticsearch.xpack.esql.plan.physical.LimitExec;
 import org.elasticsearch.xpack.esql.plan.physical.LocalSourceExec;
@@ -176,7 +175,8 @@ public class LocalMapper {
         // special handling for inlinejoin - join + subquery which has to be executed first (async) and replaced by its result
         if (binary instanceof Join join) {
             JoinConfig config = join.config();
-            if (config.type() != JoinTypes.LEFT) {
+            if (config.type() != JoinTypes.LEFT
+                && (config.type() != JoinTypes.INNER || (binary.right() instanceof LocalRelation) == false)) {
                 throw new EsqlIllegalArgumentException("unsupported join type [" + config.type() + "]");
             }
 
@@ -185,15 +185,7 @@ public class LocalMapper {
             if (binary.right() instanceof LocalRelation) {
                 PhysicalPlan right = map(binary.right());
                 if (right instanceof LocalSourceExec localData) {
-                    return new HashJoinExec(
-                        join.source(),
-                        left,
-                        localData,
-                        config.leftFields(),
-                        config.rightFields(),
-                        join.rightOutputFields(),
-                        false
-                    );
+                    return MapperUtils.hashJoin(join, left, localData);
                 } else {
                     throw new EsqlIllegalArgumentException("Unsupported right plan for join [" + binary.right().nodeName() + "]");
                 }

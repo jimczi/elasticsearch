@@ -51,6 +51,8 @@ import org.elasticsearch.xpack.esql.plan.logical.inference.Completion;
 import org.elasticsearch.xpack.esql.plan.logical.inference.DenseVector;
 import org.elasticsearch.xpack.esql.plan.logical.inference.Rerank;
 import org.elasticsearch.xpack.esql.plan.logical.join.HashJoin;
+import org.elasticsearch.xpack.esql.plan.logical.join.Join;
+import org.elasticsearch.xpack.esql.plan.logical.join.JoinConfig;
 import org.elasticsearch.xpack.esql.plan.logical.join.JoinTypes;
 import org.elasticsearch.xpack.esql.plan.logical.local.LocalRelation;
 import org.elasticsearch.xpack.esql.plan.logical.show.ShowInfo;
@@ -113,6 +115,43 @@ public class MapperUtils {
             physical.withOrigin(logical.planId());
         }
         return physical;
+    }
+
+    /**
+     * A join against rows the plan holds, as a {@link HashJoinExec} on the node that runs it. {@code INNER} keeps only the
+     * probe rows that matched: the join adds a marker that is {@code null} on the others, filtered on and dropped. The
+     * build keys must be unique and single-valued, and a probe row matches when any value of its key is a build key.
+     */
+    static PhysicalPlan hashJoin(Join join, PhysicalPlan left, LocalSourceExec localData) {
+        JoinConfig config = join.config();
+        if (config.type() == JoinTypes.LEFT) {
+            return new HashJoinExec(
+                join.source(),
+                left,
+                localData,
+                config.leftFields(),
+                config.rightFields(),
+                join.rightOutputFields(),
+                false
+            );
+        }
+        if (config.type() != JoinTypes.INNER) {
+            throw new EsqlIllegalArgumentException("unsupported join type [" + config.type() + "]");
+        }
+        Attribute marker = Mapper.newJoinMarker(join.source());
+        List<Attribute> addedFields = new ArrayList<>(join.rightOutputFields());
+        addedFields.add(marker);
+        PhysicalPlan joined = new HashJoinExec(
+            join.source(),
+            left,
+            localData,
+            config.leftFields(),
+            config.rightFields(),
+            addedFields,
+            false
+        );
+        joined = new FilterExec(join.source(), joined, new IsNotNull(join.source(), marker));
+        return new ProjectExec(join.source(), joined, join.output());
     }
 
     static PhysicalPlan mapLeaf(LeafPlan p) {
