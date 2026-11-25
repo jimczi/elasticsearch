@@ -1,0 +1,8 @@
+entity.id:keyword,entity.type:keyword,entity.relationships.can_assume:keyword,entity.relationships.can_connect:keyword
+user:john,user,role:reader,
+role:reader,role,role:admin,
+role:admin,role,,[host:i-1,host:i-2]
+host:i-1,host,,bucket:logs
+host:i-2,host,,
+bucket:logs,bucket,,
+user:jane,user,,host:i-2

@@ -1,0 +1,5 @@
+account_id:keyword,name:keyword,flagged:boolean,risk:integer
+a1,Alice,true,90
+a2,Bob,false,20
+a3,Carol,false,40
+a4,Dan,false,10

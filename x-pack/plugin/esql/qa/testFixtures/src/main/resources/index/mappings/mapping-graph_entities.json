@@ -1,0 +1,1 @@
+{ "properties": { "entity": { "properties": { "id": { "type": "keyword" }, "type": { "type": "keyword" }, "relationships": { "properties": { "can_assume": { "type": "keyword" }, "can_connect": { "type": "keyword" } } } } } } }

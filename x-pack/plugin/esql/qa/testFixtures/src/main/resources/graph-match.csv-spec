@@ -1,0 +1,1635 @@
+// Graph patterns with GRAPH and MATCH
+
+fraudSharedDevice
+required_capability: graph_match
+
+GRAPH
+  NODE account (FROM graph_accounts) KEY account_id
+  NODE device (FROM graph_devices) KEY device_id
+  EDGE used account -> device (FROM graph_transactions | STATS txns = COUNT(*), amount = SUM(amount) BY user_id, device_id) ON user_id -> device_id
+| MATCH FROM account AS a WHERE a.flagged VIA used TO device AS d VIA INCOMING used TO account AS b
+| WHERE a != b
+| KEEP a, d, d.os, b, b.name
+;
+
+a:keyword | d:keyword | d.os:keyword | b:keyword | b.name:keyword
+a1        | d1        | ios          | a2        | Bob
+;
+
+fraudNamedEdge
+required_capability: graph_match
+
+GRAPH
+  NODE account (FROM graph_accounts) KEY account_id
+  NODE device (FROM graph_devices) KEY device_id
+  EDGE used account -> device (FROM graph_transactions | STATS txns = COUNT(*), amount = SUM(amount) BY user_id, device_id) ON user_id -> device_id
+| MATCH FROM account AS a WHERE a.risk > 30 VIA used AS t TO device AS d
+| KEEP a, a.name, d, t.txns, t.amount
+| SORT a
+;
+
+a:keyword | a.name:keyword | d:keyword | t.txns:long | t.amount:long
+a1        | Alice          | d1        | 2           | 120
+a3        | Carol          | d2        | 1           | 70
+;
+
+fraudRawEdgesTime
+required_capability: graph_match
+
+GRAPH
+  NODE account (FROM graph_accounts) KEY account_id
+  EDGE used account -> device (FROM graph_transactions) ON user_id -> device_id TIME @timestamp
+| MATCH FROM account AS a WHERE a == "a2" VIA used WHERE @timestamp >= "2026-09-01T00:00:00Z" TO device AS d
+| KEEP a, d
+| SORT d
+;
+
+a:keyword | d:keyword
+a2        | d1
+a2        | d2
+;
+
+// NOW() in a pattern is the query's NOW(), also in the hop query it is copied into.
+fraudRawEdgesTimeRelativeToNow
+required_capability: graph_match
+
+GRAPH
+  NODE account (FROM graph_accounts) KEY account_id
+  EDGE used account -> device (FROM graph_transactions) ON user_id -> device_id TIME @timestamp
+| MATCH FROM account AS a WHERE a == "a2"
+    VIA used WHERE @timestamp <= NOW() AND @timestamp > NOW() - 100 years TO device AS d
+| KEEP a, d
+| SORT d
+;
+
+a:keyword | d:keyword
+a2        | d1
+a2        | d2
+;
+
+servicesShortestFromView
+required_capability: graph_match
+
+FROM graph_services_view
+| MATCH SHORTEST FROM service AS s WHERE s == "checkout" VIA depends_on HOPS(1, 3) TO service AS d
+| KEEP d, d.team, _hops, _path
+| SORT _hops, d
+;
+
+d:keyword | d.team:keyword | _hops:integer | _path:keyword
+cart      | shop           | 1            | [checkout, cart]
+payments  | billing        | 1            | [checkout, payments]
+ledger    | billing        | 2            | [checkout, payments, ledger]
+session   | platform       | 2            | [checkout, cart, session]
+db        | platform       | 3            | [checkout, payments, ledger, db]
+;
+
+servicesUpstream
+required_capability: graph_match
+
+FROM graph_services_view
+| MATCH FROM service AS d WHERE d == "ledger" VIA INCOMING depends_on TO service AS s
+| KEEP s, s.team
+;
+
+s:keyword | s.team:keyword
+payments  | billing
+;
+
+servicesBothDirectionsIncludingStart
+required_capability: graph_match
+
+FROM graph_services_view
+| MATCH ANY FROM service AS s WHERE s == "cart" VIA BOTH depends_on HOPS(0, 1) TO service AS d
+| KEEP d, _hops
+| SORT _hops, d
+;
+
+d:keyword | _hops:integer
+cart      | 0
+checkout  | 1
+session   | 1
+;
+
+flowsReachFromEdgeView
+required_capability: graph_match
+
+GRAPH
+  EDGE flow host -> host (FROM graph_flow_edges) ON src -> dst TIME minute
+| MATCH SHORTEST FROM host AS h WHERE h == TO_IP("10.0.0.1")
+    VIA flow HOPS(1, 2) WHERE minute >= "2026-09-01T00:00:00Z" AND action == "allowed" TO host AS x
+| KEEP x, _hops, _path
+| SORT _hops, x
+;
+
+x:ip     | _hops:integer | _path:ip
+10.0.0.2 | 1            | [10.0.0.1, 10.0.0.2]
+10.0.0.3 | 2            | [10.0.0.1, 10.0.0.2, 10.0.0.3]
+;
+
+flowsStatsAfterMatch
+required_capability: graph_match
+
+GRAPH
+  EDGE flow host -> host (FROM graph_flow_edges) ON src -> dst TIME minute
+| MATCH FROM host AS h WHERE h == TO_IP("10.0.0.1")
+    VIA flow AS f WHERE minute >= "2026-09-01T00:00:00Z" TO host AS x
+| STATS flows = SUM(f.flows), bytes = SUM(f.bytes) BY x, f.action
+| SORT x
+;
+
+flows:long | bytes:long | x:ip     | f.action:keyword
+3          | 600        | 10.0.0.2 | allowed
+1          | 999        | 10.0.0.5 | denied
+;
+
+inlineStatsAfterMatch
+required_capability: graph_match
+
+GRAPH
+  EDGE flow host -> host (FROM graph_flow_edges) ON src -> dst TIME minute
+| MATCH FROM host AS h WHERE h == TO_IP("10.0.0.1")
+    VIA flow AS f WHERE minute >= "2026-09-01T00:00:00Z" TO host AS x
+| INLINE STATS total = SUM(f.flows)
+| STATS flows = SUM(f.flows) BY x, total
+| SORT x
+;
+
+flows:long | x:ip     | total:long
+3          | 10.0.0.2 | 4
+1          | 10.0.0.5 | 4
+;
+
+// Every branch reads the same matched rows.
+forkAfterMatch
+required_capability: graph_match
+required_capability: fork_v9
+
+GRAPH
+  EDGE flow host -> host (FROM graph_flow_edges) ON src -> dst TIME minute
+| MATCH FROM host AS h WHERE h == TO_IP("10.0.0.1")
+    VIA flow AS f WHERE minute >= "2026-09-01T00:00:00Z" TO host AS x
+| FORK (WHERE f.action == "allowed") (WHERE f.action == "denied")
+| STATS rows = COUNT(*), flows = SUM(f.flows) BY _fork
+| SORT _fork
+;
+
+rows:long | flows:long | _fork:keyword
+2         | 3          | fork1
+1         | 1          | fork2
+;
+
+// No column is read: the walk computes none.
+countAfterMatch
+required_capability: graph_match
+
+FROM graph_services_view
+| MATCH SHORTEST FROM service AS s WHERE s == "checkout" VIA depends_on HOPS(1, 3) TO service AS d
+| STATS c = COUNT(*)
+;
+
+c:long
+5
+;
+
+truncatedByMaxRows
+required_capability: graph_match
+
+FROM graph_services_view
+| MATCH ANY FROM service AS s WHERE s == "checkout" VIA depends_on HOPS(1, 3) TO service AS d
+    WITH {"max_rows": 2}
+| STATS c = COUNT(*), truncated = MAX(_truncated)
+;
+warning:MATCH stopped at max_rows, the result is truncated
+
+c:long | truncated:boolean
+2      | true
+;
+
+// Security: blast radius of a compromised user over entity store pointer fields.
+// One edge type reads two relationship fields, multi-valued.
+entityBlastRadius
+required_capability: graph_match
+
+GRAPH
+  NODE entity (FROM graph_entities) KEY entity.id
+  EDGE reaches entity -> entity (FROM graph_entities) ON entity.id -> entity.relationships.can_assume, entity.relationships.can_connect
+| MATCH SHORTEST FROM entity AS u WHERE u == "user:john" VIA reaches HOPS(1, 5) TO entity AS t
+| KEEP t, t.entity.type, _hops, _path
+| SORT _hops, t
+;
+
+t:keyword   | t.entity.type:keyword | _hops:integer | _path:keyword
+role:reader | role                  | 1            | [user:john, role:reader]
+role:admin  | role                  | 2            | [user:john, role:reader, role:admin]
+host:i-1    | host                  | 3            | [user:john, role:reader, role:admin, host:i-1]
+host:i-2    | host                  | 3            | [user:john, role:reader, role:admin, host:i-2]
+bucket:logs | bucket                | 4            | [user:john, role:reader, role:admin, host:i-1, bucket:logs]
+;
+
+// Security: who could have reached this host? Walked upstream over the same pointers.
+entityReachedBy
+required_capability: graph_match
+
+GRAPH
+  NODE entity (FROM graph_entities) KEY entity.id
+  EDGE reaches entity -> entity (FROM graph_entities) ON entity.id -> entity.relationships.can_assume, entity.relationships.can_connect
+| MATCH SHORTEST FROM entity AS h WHERE h == "host:i-2"
+    VIA INCOMING reaches HOPS(1, 5) TO entity AS u WHERE u.entity.type == "user"
+| KEEP u, _hops
+| SORT u
+;
+
+u:keyword | _hops:integer
+user:jane | 1
+user:john | 3
+;
+
+// One edge type per relationship field: an edge of several types walks them all.
+entityBlastRadiusOverSeveralTypes
+required_capability: graph_edge_types
+
+GRAPH
+  NODE entity (FROM graph_entities) KEY entity.id
+  EDGE can_assume entity -> entity (FROM graph_entities) ON entity.id -> entity.relationships.can_assume
+  EDGE can_connect entity -> entity (FROM graph_entities) ON entity.id -> entity.relationships.can_connect
+| MATCH SHORTEST FROM entity AS u WHERE u == "user:john"
+    VIA can_assume, can_connect HOPS(1, 5) TO entity AS t
+| KEEP t, _hops
+| SORT _hops, t
+;
+
+t:keyword   | _hops:integer
+role:reader | 1
+role:admin  | 2
+host:i-1    | 3
+host:i-2    | 3
+bucket:logs | 4
+;
+
+// A chain of relationship kinds is a typed path.
+entityTypedPath
+required_capability: graph_edge_types
+
+GRAPH
+  NODE entity (FROM graph_entities) KEY entity.id
+  EDGE can_assume entity -> entity (FROM graph_entities) ON entity.id -> entity.relationships.can_assume
+  EDGE can_connect entity -> entity (FROM graph_entities) ON entity.id -> entity.relationships.can_connect
+| MATCH FROM entity AS u WHERE u == "user:john"
+    VIA can_assume TO entity AS r
+    VIA can_assume TO entity AS a
+    VIA can_connect TO entity AS h
+| KEEP r, a, h
+| SORT h
+;
+
+r:keyword   | a:keyword  | h:keyword
+role:reader | role:admin | host:i-1
+role:reader | role:admin | host:i-2
+;
+
+// A named edge says which of its types each edge has.
+entityEdgeType
+required_capability: graph_edge_types
+
+GRAPH
+  NODE entity (FROM graph_entities) KEY entity.id
+  EDGE can_assume entity -> entity (FROM graph_entities) ON entity.id -> entity.relationships.can_assume
+  EDGE can_connect entity -> entity (FROM graph_entities) ON entity.id -> entity.relationships.can_connect
+| MATCH FROM entity AS a VIA can_assume, can_connect AS r TO entity AS b
+| KEEP a, b, r._type
+| SORT a, b
+;
+
+a:keyword   | b:keyword   | r._type:keyword
+host:i-1    | bucket:logs | can_connect
+role:admin  | host:i-1    | can_connect
+role:admin  | host:i-2    | can_connect
+role:reader | role:admin  | can_assume
+user:jane   | host:i-2    | can_connect
+user:john   | role:reader | can_assume
+;
+
+// An edge type over several pointer fields says which one each edge came from.
+entityEdgeTarget
+required_capability: graph_edge_types
+
+GRAPH
+  NODE entity (FROM graph_entities) KEY entity.id
+  EDGE reaches entity -> entity (FROM graph_entities) ON entity.id -> entity.relationships.can_assume, entity.relationships.can_connect
+| MATCH FROM entity AS a WHERE a.entity.type == "role" VIA reaches AS r TO entity AS b
+| KEEP a, b, r._type, r._target
+| SORT a, b
+;
+
+a:keyword   | b:keyword   | r._type:keyword | r._target:keyword
+role:admin  | host:i-1    | reaches         | entity.relationships.can_connect
+role:admin  | host:i-2    | reaches         | entity.relationships.can_connect
+role:reader | role:admin  | reaches         | entity.relationships.can_assume
+;
+
+// Read backwards, the target column is still the one the edge points through.
+entityEdgeTargetUpstream
+required_capability: graph_edge_types
+
+GRAPH
+  NODE entity (FROM graph_entities) KEY entity.id
+  EDGE reaches entity -> entity (FROM graph_entities) ON entity.id -> entity.relationships.can_assume, entity.relationships.can_connect
+| MATCH FROM entity AS h WHERE h == "host:i-2" VIA INCOMING reaches AS r TO entity AS u
+| KEEP u, r._target
+| SORT u
+;
+
+u:keyword  | r._target:keyword
+role:admin | entity.relationships.can_connect
+user:jane  | entity.relationships.can_connect
+;
+
+// The neighbourhood as edges, as a graph view draws it: every edge among the nodes reached, as stored.
+servicesNeighbourhoodEdges
+required_capability: graph_edges_output
+
+FROM graph_services_view
+| MATCH ANY FROM service AS s WHERE s == "checkout" VIA depends_on HOPS(1, 2) TO service AS d WITH {"output": "edges"}
+| KEEP _src, _dst, _type, _target, _hops, _degree
+| SORT _hops, _src, _dst
+;
+
+_src:keyword | _dst:keyword | _type:keyword | _target:keyword | _hops:integer | _degree:long
+checkout      | cart        | depends_on    | to              | 1             | null
+checkout      | payments    | depends_on    | to              | 1             | null
+cart          | session     | depends_on    | to              | 2             | null
+payments      | ledger      | depends_on    | to              | 2             | null
+;
+
+// The last read keeps the edges that close back onto nodes already reached.
+servicesNeighbourhoodClosingEdge
+required_capability: graph_edges_output
+
+FROM graph_services_view
+| MATCH ANY FROM service AS s WHERE s == "checkout" VIA depends_on HOPS(1, 3) TO service AS d WITH {"output": "edges"}
+| WHERE _hops == 3
+| KEEP _src, _dst, _hops
+| SORT _src
+;
+
+_src:keyword | _dst:keyword | _hops:integer
+db            | checkout    | 3
+ledger        | db          | 3
+;
+
+// Walked both ways, each edge comes back once, in its stored direction.
+servicesNeighbourhoodUndirected
+required_capability: graph_edges_output
+
+FROM graph_services_view
+| MATCH ANY FROM service AS s WHERE s == "cart" VIA BOTH depends_on HOPS(1, 1) TO service AS d WITH {"output": "edges"}
+| KEEP _src, _dst, _hops
+| SORT _src
+;
+
+_src:keyword | _dst:keyword | _hops:integer
+cart          | session     | 1
+checkout      | cart        | 1
+;
+
+// A node with more links than max_degree is also a row of its own, with the number of its neighbours.
+servicesNeighbourhoodHub
+required_capability: graph_edges_output
+
+FROM graph_services_view
+| MATCH ANY FROM service AS s WHERE s == "checkout" VIA depends_on HOPS(1, 2) TO service AS d WITH {"output": "edges", "max_degree": 1}
+| KEEP _src, _dst, _hops, _degree, _truncated
+| SORT _hops, _src
+;
+warning:MATCH stopped at max_degree, the result is truncated
+
+_src:keyword | _dst:keyword | _hops:integer | _degree:long | _truncated:boolean
+checkout      | null        | 0             | 2            | true
+checkout      | cart        | 1             | null         | true
+cart          | session     | 2             | null         | true
+;
+
+// Relationship pointers of several kinds, with the field each edge came from.
+entityNeighbourhoodEdges
+required_capability: graph_edges_output
+
+GRAPH
+  NODE entity (FROM graph_entities) KEY entity.id
+  EDGE reaches entity -> entity (FROM graph_entities) ON entity.id -> entity.relationships.can_assume, entity.relationships.can_connect
+| MATCH ANY FROM entity AS u WHERE u == "user:john" VIA reaches HOPS(1, 2) TO entity AS t WITH {"output": "edges"}
+| KEEP _src, _dst, _target, _hops
+| SORT _hops, _src, _dst
+;
+
+_src:keyword | _dst:keyword | _target:keyword                   | _hops:integer
+user:john     | role:reader | entity.relationships.can_assume   | 1
+role:reader   | role:admin  | entity.relationships.can_assume   | 2
+;
+
+// Security: lateral movement over raw flows, keep the hosts on a watchlist.
+lateralMovementToWatchlist
+required_capability: graph_match
+
+GRAPH
+  EDGE flow host -> host (FROM graph_flow_edges) ON src -> dst TIME minute
+| MATCH SHORTEST FROM host AS h WHERE h == TO_IP("10.0.0.1")
+    VIA flow HOPS(1, 3) WHERE minute >= "2026-09-01T00:00:00Z" TO host AS x
+| WHERE x IN (FROM graph_watchlist | KEEP ip)
+| KEEP x, _hops, _path
+;
+
+x:ip     | _hops:integer | _path:ip
+10.0.0.3 | 2            | [10.0.0.1, 10.0.0.2, 10.0.0.3]
+;
+
+// An IN subquery inside the pattern is read once before the walk and filters like a list of values.
+servicesSubqueryOnEndNode
+required_capability: graph_pattern_subquery
+
+FROM graph_services_view
+| MATCH SHORTEST FROM service AS s WHERE s == "checkout"
+    VIA depends_on HOPS(1, 3) TO service AS d WHERE d IN (FROM graph_services | WHERE team == "platform" | KEEP service)
+| KEEP d, _hops, _path
+| SORT d
+;
+
+d:keyword | _hops:integer | _path:keyword
+db        | 3             | [checkout, payments, ledger, db]
+session   | 2             | [checkout, cart, session]
+;
+
+servicesSubquerySeedsStartNode
+required_capability: graph_pattern_subquery
+
+FROM graph_services_view
+| MATCH FROM service AS s WHERE s IN (FROM graph_services | WHERE team == "billing" | KEEP service)
+    VIA depends_on TO service AS d
+| KEEP s, d, d.team
+| SORT s
+;
+
+s:keyword | d:keyword | d.team:keyword
+ledger    | db        | platform
+payments  | ledger    | billing
+;
+
+servicesNotInSubquery
+required_capability: graph_pattern_subquery
+
+FROM graph_services_view
+| MATCH SHORTEST FROM service AS s WHERE s == "checkout"
+    VIA depends_on HOPS(1, 3) TO service AS d WHERE NOT d IN (FROM graph_services | WHERE team == "billing" | KEEP service)
+| KEEP d, _hops
+| SORT d
+;
+
+d:keyword | _hops:integer
+cart      | 1
+db        | 3
+session   | 2
+;
+
+servicesEmptySubquery
+required_capability: graph_pattern_subquery
+
+FROM graph_services_view
+| MATCH FROM service AS s WHERE s IN (FROM graph_services | WHERE team == "nobody" | KEEP service)
+    VIA depends_on TO service AS d
+| KEEP s, d
+;
+
+s:keyword | d:keyword
+;
+
+servicesSubqueryOnEdge
+required_capability: graph_pattern_subquery
+
+FROM graph_services_view
+| MATCH FROM service AS s WHERE s == "checkout"
+    VIA depends_on WHERE to IN (FROM graph_services | WHERE team == "shop" | KEEP service) TO service AS d
+| KEEP d
+;
+
+d:keyword
+cart
+;
+
+// Security: at most max_degree links are followed out of each node.
+lateralMovementBoundedPerNode
+required_capability: graph_match
+
+GRAPH
+  EDGE flow host -> host (FROM graph_flow_edges) ON src -> dst TIME minute
+| MATCH SHORTEST FROM host AS h WHERE h IN (TO_IP("10.0.0.1"), TO_IP("10.0.0.2"))
+    VIA flow HOPS(1, 2) WHERE minute >= "2026-08-01T00:00:00Z" TO host AS x
+    WITH {"max_degree": 2}
+| KEEP h, x, _hops, _truncated
+| SORT h, x
+;
+warning:MATCH stopped at max_degree, the result is truncated
+
+h:ip     | x:ip     | _hops:integer | _truncated:boolean
+10.0.0.1 | 10.0.0.2 | 1            | true
+10.0.0.1 | 10.0.0.3 | 2            | true
+10.0.0.1 | 10.0.0.5 | 1            | true
+10.0.0.2 | 10.0.0.3 | 1            | true
+10.0.0.2 | 10.0.0.4 | 2            | true
+;
+
+// Fraud: is customer c1 sending money to a known mule within 3 hops?
+muleWithinThreeHops
+required_capability: graph_match
+
+GRAPH
+  NODE account (FROM graph_bank_accounts) KEY account_id
+  EDGE sent account -> account (FROM graph_transfers) ON from_account -> to_account
+| MATCH SHORTEST FROM account AS a WHERE a == "c1" VIA sent HOPS(1, 3) TO account AS m WHERE m.mule
+| KEEP m, m.owner, _hops, _path
+| SORT _hops, m
+;
+
+m:keyword | m.owner:keyword | _hops:integer | _path:keyword
+m1        | Mule One        | 2            | [c1, c3, m1]
+m2        | Mule Two        | 2            | [c1, c2, m2]
+;
+
+// Telco: which other users registered from the same IP as a flagged user?
+sipSharedRegistrationIp
+required_capability: graph_match
+
+GRAPH
+  EDGE registered_from user -> ip (FROM graph_sip) ON user -> source_ip
+| MATCH FROM user AS u WHERE u == "u1"
+    VIA registered_from TO ip AS i
+    VIA INCOMING registered_from TO user AS v
+| WHERE u != v
+| KEEP i, v
+| SORT v
+;
+
+i:ip     | v:keyword
+41.0.0.1 | u2
+41.0.0.1 | u3
+;
+
+// Travel: passengers within two bookings of a watchlisted passenger.
+passengerTwoBookingsFromWatchlist
+required_capability: graph_match
+
+GRAPH
+  EDGE booked passenger -> booking (FROM graph_bookings) ON passenger -> booking
+| MATCH FROM passenger AS p WHERE p == "P1"
+    VIA booked TO booking AS b
+    VIA INCOMING booked TO passenger AS q
+    VIA booked TO booking AS c
+    VIA INCOMING booked TO passenger AS w
+| WHERE w IN ("P9") AND q != p
+| KEEP p, b, q, c, w
+;
+
+p:keyword | b:keyword | q:keyword | c:keyword | w:keyword
+P1        | B1        | P2        | B2        | P9
+;
+
+// Observability: what is impacted, upstream, if the ledger is down?
+servicesImpactedUpstream
+required_capability: graph_match
+
+FROM graph_services_view
+| MATCH SHORTEST FROM service AS d WHERE d == "ledger" VIA INCOMING depends_on HOPS(1, 3) TO service AS s
+| KEEP s, s.team, _hops
+| SORT _hops, s
+;
+
+s:keyword | s.team:keyword | _hops:integer
+payments  | billing        | 1
+checkout  | shop           | 2
+db        | platform       | 3
+;
+
+// Agent memory: start from a search, follow only matching relationships.
+memorySearchThenExpand
+required_capability: graph_match
+
+GRAPH
+  NODE customer (FROM graph_memory | WHERE type == "entity.customer") KEY id
+  NODE case (FROM graph_memory | WHERE type == "entity.case") KEY id
+  EDGE reported customer -> case (FROM graph_memory | WHERE type == "relationship.reported") ON source -> target
+| MATCH FROM customer AS c WHERE MATCH(c.title, "868037")
+    VIA reported AS r WHERE MATCH(r.description, "cancelled flight") TO case AS k
+| KEEP c.title, k.title
+| SORT k.title
+;
+
+c.title:text  | k.title:text
+Member 868037 | Cancelled flight lost upgrade
+Member 868037 | Seat lost on rebooked flight
+;
+
+
+// HOPS with a minimum: c3 is one transfer from c1, and also two, through c2.
+exactlyTwoTransfers
+required_capability: graph_match
+
+GRAPH
+  NODE account (FROM graph_bank_accounts) KEY account_id
+  EDGE sent account -> account (FROM graph_transfers) ON from_account -> to_account
+| MATCH SHORTEST FROM account AS a WHERE a == "c1" VIA sent HOPS(2, 2) TO account AS b
+| KEEP b, _hops, _path
+| SORT b
+;
+
+b:keyword | _hops:integer | _path:keyword
+c3        | 2            | [c1, c2, c3]
+m1        | 2            | [c1, c3, m1]
+m2        | 2            | [c1, c2, m2]
+;
+
+// Only a walk with a minimum number of hops above one comes back to a node, here to where it started.
+moneyBackToSender
+required_capability: graph_match
+
+GRAPH
+  NODE account (FROM graph_bank_accounts) KEY account_id
+  EDGE sent account -> account (FROM graph_transfers) ON from_account -> to_account
+| MATCH SHORTEST FROM account AS a WHERE a == "c1" VIA sent HOPS(2, 3) TO account AS b
+| WHERE b == a
+| KEEP b, _hops, _path
+;
+
+b:keyword | _hops:integer | _path:keyword
+c1        | 3            | [c1, c3, m1, c1]
+;
+
+// An undirected named edge reads a self-loop once.
+undirectedSelfLoop
+required_capability: graph_match
+
+GRAPH
+  NODE account (FROM graph_bank_accounts) KEY account_id
+  EDGE sent account -> account (FROM graph_transfers) ON from_account -> to_account
+| MATCH FROM account AS a WHERE a == "m2" VIA BOTH sent AS t TO account AS b
+| KEEP b, t.amount
+| SORT b
+;
+
+b:keyword | t.amount:long
+c2        | 900
+m2        | 5
+;
+
+// The frontier keeps its smallest keys when it is cut.
+walkCutAtMaxFrontier
+required_capability: graph_match
+
+FROM graph_services_view
+| MATCH SHORTEST FROM service AS s WHERE s == "checkout" VIA depends_on HOPS(1, 3) TO service AS d WITH {"max_frontier": 1}
+| KEEP d, _hops, _truncated
+| SORT _hops, d
+;
+warning:MATCH stopped at max_frontier, the result is truncated
+
+d:keyword | _hops:integer | _truncated:boolean
+cart      | 1            | true
+payments  | 1            | true
+session   | 2            | true
+;
+
+walkCutAtMaxNodes
+required_capability: graph_match
+
+FROM graph_services_view
+| MATCH SHORTEST FROM service AS s WHERE s == "checkout" VIA depends_on HOPS(1, 3) TO service AS d WITH {"max_nodes": 2}
+| KEEP d, _hops, _truncated
+| SORT _hops, d
+;
+warning:MATCH stopped at max_nodes, the result is truncated
+
+d:keyword | _hops:integer | _truncated:boolean
+cart      | 1            | true
+payments  | 1            | true
+;
+
+stepCutAtMaxDegree
+required_capability: graph_match
+
+FROM graph_services_view
+| MATCH FROM service AS s WHERE s == "checkout" VIA depends_on TO service AS d WITH {"max_degree": 1}
+| KEEP d, _truncated
+;
+warning:MATCH stopped at max_degree, the result is truncated
+
+d:keyword | _truncated:boolean
+cart      | true
+;
+
+// Without a filter on the first node, every edge starts a match.
+unconstrainedFirstNode
+required_capability: graph_match
+
+GRAPH
+  EDGE depends_on service -> service (FROM graph_deps) ON from -> to
+| MATCH FROM service AS a VIA depends_on TO service AS b WHERE b == "db"
+| KEEP a, b
+;
+
+a:keyword | b:keyword
+ledger    | db
+;
+
+// Each event between two hosts is a link of its own when the step is named.
+parallelEdgesAtMaxDegree
+required_capability: graph_match
+
+GRAPH
+  EDGE flow host -> host (FROM graph_flows) ON source.ip -> destination.ip
+| MATCH FROM host AS h WHERE h == TO_IP("10.0.0.1") VIA flow AS f TO host AS x WITH {"max_degree": 3}
+| STATS c = COUNT(*), truncated = MAX(_truncated)
+;
+warning:MATCH stopped at max_degree, the result is truncated
+
+c:long | truncated:boolean
+3      | true
+;
+
+// A node source with several rows per key: each key is read once, so the rows do not crowd out other keys.
+nodeSourceWithRepeatedKeys
+required_capability: graph_match
+
+GRAPH
+  NODE host (FROM graph_flows) KEY source.ip
+  EDGE flow host -> host (FROM graph_flows) ON source.ip -> destination.ip
+| MATCH FROM host AS h WHERE h.event.action == "allowed" VIA flow TO host AS x WITH {"max_frontier": 3}
+| KEEP h, x, _truncated
+| SORT h, x
+;
+
+h:ip     | x:ip     | _truncated:boolean
+10.0.0.1 | 10.0.0.2 | false
+10.0.0.2 | 10.0.0.3 | false
+;
+
+// A full-text search in a pattern is rewritten on the coordinator like in any query.
+semanticSearchInPattern
+required_capability: graph_match
+required_capability: semantic_text_field_caps
+
+GRAPH
+  NODE doc (FROM semantic_text) KEY host
+  EDGE same doc -> doc (FROM semantic_text) ON host -> host
+| MATCH FROM doc AS d WHERE MATCH(d.semantic_text_field, "something") VIA same TO doc AS e
+| KEEP d
+| SORT d
+;
+
+d:keyword
+host1
+host2
+host3
+;
+
+// Every step is a link, and the route goes through all of them.
+servicesTwoSteps
+required_capability: graph_match
+
+FROM graph_services_view
+| MATCH FROM service AS s WHERE s == "checkout" VIA depends_on TO service AS m VIA depends_on TO service AS d
+| KEEP s, m, d, _hops, _path
+| SORT m
+;
+
+s:keyword | m:keyword | d:keyword | _hops:integer | _path:keyword
+checkout  | cart      | session   | 2             | [checkout, cart, session]
+checkout  | payments  | ledger    | 2             | [checkout, payments, ledger]
+;
+
+// The name of a part is a qualifier: [s].[team] is s.team.
+servicesQualifiedColumns
+required_capability: graph_match
+
+FROM graph_services_view
+| MATCH FROM service AS s WHERE [s].[team] == "shop"
+    VIA depends_on AS e WHERE [e].[to] != "session" TO service AS d WHERE [d].[team] == "billing"
+| KEEP s, d, d.team
+;
+
+s:keyword | d:keyword | d.team:keyword
+checkout  | payments  | billing
+;
+
+// A field of a variable is a column qualified by it: [d].[team] and d.team name it, a bare team does not.
+servicesQualifiedAndPlainColumns
+required_capability: graph_match
+
+FROM graph_services
+| WHERE service == "payments"
+| MATCH graph_services_view FROM service ON service AS s VIA depends_on TO service AS d
+| EVAL q = [d].[team]
+| KEEP service, team, d, d.team, q
+;
+
+service:keyword | team:keyword | d:keyword | d.team:keyword | q:keyword
+payments        | billing      | ledger    | billing        | billing
+;
+
+// KEEP and RENAME work on qualified columns like on any other.
+servicesKeepAndRenameQualified
+required_capability: graph_match
+
+FROM graph_services_view
+| MATCH FROM service AS s WHERE s == "cart" VIA depends_on TO service AS d
+| RENAME [s].[team] AS from_team
+| KEEP d.*, from_team
+;
+
+d.service:keyword | d.team:keyword | from_team:keyword
+session           | platform       | shop
+;
+
+// Piped: the rows seed the pattern by their column, and each row joins the matches it starts.
+servicesPipedSeveralMatchesPerRow
+required_capability: graph_match
+
+FROM graph_services
+| WHERE team == "shop"
+| MATCH graph_services_view FROM service ON service AS s VIA depends_on TO service AS d
+| KEEP service, team, d, d.team
+| SORT service, d
+;
+
+service:keyword | team:keyword | d:keyword | d.team:keyword
+cart            | shop         | session   | platform
+checkout        | shop         | cart      | shop
+checkout        | shop         | payments  | billing
+;
+
+// A graph is inlined like any view: the view's GRAPH as a subquery returns the same rows as its name.
+servicesPipedInlineGraph
+required_capability: graph_match
+
+FROM graph_services
+| WHERE team == "shop"
+| MATCH (GRAPH
+           NODE service (FROM graph_services) KEY service
+           EDGE depends_on service -> service (FROM graph_deps) ON from -> to) FROM service ON service AS s
+    VIA depends_on TO service AS d
+| KEEP service, team, d, d.team
+| SORT service, d
+;
+
+service:keyword | team:keyword | d:keyword | d.team:keyword
+cart            | shop         | session   | platform
+checkout        | shop         | cart      | shop
+checkout        | shop         | payments  | billing
+;
+
+// MATCH g is the same as MATCH (FROM g).
+servicesPipedGraphViewAsSubquery
+required_capability: graph_match
+
+FROM graph_services
+| WHERE team == "shop"
+| MATCH (FROM graph_services_view) FROM service ON service AS s VIA depends_on TO service AS d
+| KEEP service, d
+| SORT service, d
+;
+
+service:keyword | d:keyword
+cart            | session
+checkout        | cart
+checkout        | payments
+;
+
+// FROM graphView is the same as FROM (GRAPH ...).
+servicesInlineGraphInFrom
+required_capability: graph_match
+required_capability: subquery_in_from_command
+
+FROM (GRAPH
+        NODE service (FROM graph_services) KEY service
+        EDGE depends_on service -> service (FROM graph_deps) ON from -> to)
+| MATCH FROM service AS s WHERE s == "checkout" VIA depends_on TO service AS d
+| KEEP d
+| SORT d
+;
+
+d:keyword
+cart
+payments
+;
+
+// A row whose seed starts no match is not returned, like an inner join.
+servicesPipedRowWithoutMatch
+required_capability: graph_match
+
+FROM graph_services
+| MATCH graph_services_view FROM service ON service AS s VIA depends_on TO service AS d
+| STATS deps = COUNT(*) BY service
+| SORT service
+;
+
+deps:long | service:keyword
+1         | cart
+2         | checkout
+1         | db
+1         | ledger
+1         | payments
+;
+
+// Every value of a multi-valued seed column starts matches; the column keeps its values.
+servicesPipedMultiValuedSeed
+required_capability: graph_match
+
+ROW svc = ["payments", "cart"]
+| MATCH graph_services_view FROM service ON svc AS s VIA depends_on TO service AS d
+| KEEP svc, s, d
+| SORT d
+;
+
+svc:keyword          | s:keyword | d:keyword
+[payments, cart]     | payments  | ledger
+[payments, cart]     | cart      | session
+;
+
+// A null seed starts nothing.
+servicesPipedNullSeed
+required_capability: graph_match
+
+FROM graph_services
+| EVAL svc = CASE(team == "billing", service, null)
+| MATCH graph_services_view FROM service ON svc AS s VIA depends_on TO service AS d
+| KEEP service, d
+| SORT service
+;
+
+service:keyword | d:keyword
+ledger          | db
+payments        | ledger
+;
+
+servicesPipedQuantified
+required_capability: graph_match
+
+FROM graph_services
+| WHERE team == "platform"
+| MATCH graph_services_view SHORTEST FROM service ON service AS s VIA depends_on HOPS(1, 2) TO service AS d
+| KEEP service, d, _hops, _path
+| SORT service, _hops, d
+;
+
+service:keyword | d:keyword | _hops:integer | _path:keyword
+db              | checkout  | 1             | [db, checkout]
+db              | cart      | 2             | [db, checkout, cart]
+db              | payments  | 2             | [db, checkout, payments]
+;
+
+// The input's own subplans run before its seeds are read.
+servicesPipedAfterInlineStats
+required_capability: graph_match
+
+FROM graph_services
+| INLINE STATS services = COUNT(*) BY team
+| MATCH graph_services_view FROM service ON service AS s VIA depends_on TO service AS d
+| WHERE d == "checkout" OR d == "db"
+| KEEP service, team, services, d
+| SORT service
+;
+
+service:keyword | team:keyword | services:long | d:keyword
+db              | platform     | 2             | checkout
+ledger          | billing      | 2             | db
+;
+
+// A MATCH can seed the next one.
+servicesPipedChained
+required_capability: graph_match
+
+ROW svc = "payments"
+| MATCH graph_services_view FROM service ON svc AS s VIA depends_on TO service AS d
+| MATCH graph_services_view FROM service ON d AS x VIA depends_on TO service AS y
+| KEEP svc, d, y, y.team
+;
+
+svc:keyword | d:keyword | y:keyword | y.team:keyword
+payments    | ledger    | db        | platform
+;
+
+servicesPipedThenFork
+required_capability: graph_match
+required_capability: fork_v9
+
+FROM graph_services
+| WHERE team == "shop"
+| MATCH graph_services_view FROM service ON service AS s VIA depends_on TO service AS d
+| FORK (WHERE d.team == "shop") (WHERE d.team != "shop")
+| KEEP _fork, service, d, d.team
+| SORT _fork, service, d
+;
+
+_fork:keyword | service:keyword | d:keyword | d.team:keyword
+fork1         | checkout        | cart      | shop
+fork2         | cart            | session   | platform
+fork2         | checkout        | payments  | billing
+;
+
+
+describeGraph
+required_capability: describe_graph
+
+GRAPH
+  NODE account (FROM graph_accounts) KEY account_id
+  NODE device (FROM graph_devices) KEY device_id
+  EDGE used account -> device (FROM graph_transactions) ON user_id -> device_id TIME @timestamp
+| DESCRIBE
+| KEEP name, type, role, field, origin, element, graph_role, references
+;
+
+name:keyword | type:keyword | role:keyword | field:keyword | origin:keyword | element:keyword | graph_role:keyword | references:keyword
+account.account_id | keyword      | attribute    | account_id    | mapped         | account         | key                | null
+account.flagged    | boolean      | attribute    | flagged       | mapped         | account         | null               | null
+account.name       | keyword      | attribute    | name          | mapped         | account         | null               | null
+account.risk       | integer      | numeric      | risk          | mapped         | account         | null               | null
+device.device_id   | keyword      | attribute    | device_id     | mapped         | device          | key                | null
+device.os          | keyword      | attribute    | os            | mapped         | device          | null               | null
+used.@timestamp    | date         | time         | @timestamp    | mapped         | used            | time               | null
+used.amount        | long         | numeric      | amount        | mapped         | used            | null               | null
+used.device_id     | keyword      | attribute    | device_id     | mapped         | used            | target             | device
+used.user_id       | keyword      | attribute    | user_id       | mapped         | used            | source             | account
+;
+
+describeGraphSummary
+required_capability: describe_graph
+
+GRAPH
+  NODE account (FROM graph_accounts) KEY account_id
+  NODE device (FROM graph_devices) KEY device_id
+  EDGE used account -> device (FROM graph_transactions) ON user_id -> device_id TIME @timestamp
+| DESCRIBE
+| WHERE graph_role IS NOT NULL
+| STATS columns = VALUES(name), references = VALUES(references) BY element, graph_role
+| SORT element, graph_role
+;
+
+columns:keyword | references:keyword | element:keyword | graph_role:keyword
+account.account_id | null               | account         | key
+device.device_id   | null               | device          | key
+used.user_id       | account            | used            | source
+used.device_id     | device             | used            | target
+used.@timestamp    | null               | used            | time
+;
+
+describeMatch
+required_capability: describe_graph
+required_capability: graph_edge_types
+
+GRAPH
+  NODE account (FROM graph_accounts) KEY account_id
+  NODE device (FROM graph_devices) KEY device_id
+  EDGE used account -> device (FROM graph_transactions) ON user_id -> device_id TIME @timestamp
+| MATCH FROM account AS a VIA used AS u WHERE u.@timestamp >= "2026-01-01" TO device AS d
+| DESCRIBE
+| KEEP name, type, role, field, origin, element, graph_role, references
+;
+
+name:keyword | type:keyword | role:keyword | field:keyword | origin:keyword | element:keyword | graph_role:keyword | references:keyword
+a            | keyword      | attribute    | account_id    | renamed        | account         | key                | null
+a.account_id | keyword      | attribute    | account_id    | renamed        | account         | key                | null
+a.flagged    | boolean      | attribute    | flagged       | renamed        | account         | null               | null
+a.name       | keyword      | attribute    | name          | renamed        | account         | null               | null
+a.risk       | integer      | numeric      | risk          | renamed        | account         | null               | null
+d            | keyword      | attribute    | device_id     | renamed        | device          | key                | null
+d.device_id  | keyword      | attribute    | device_id     | renamed        | device          | key                | null
+d.os         | keyword      | attribute    | os            | renamed        | device          | null               | null
+u.@timestamp | date         | time         | @timestamp    | renamed        | used            | time               | null
+u.amount     | long         | numeric      | amount        | renamed        | used            | null               | null
+u.device_id  | keyword      | attribute    | device_id     | renamed        | used            | target             | device
+u.user_id    | keyword      | attribute    | user_id       | renamed        | used            | source             | account
+u._type      | keyword      | null         | null          | computed       | used            | null               | null
+u._target    | keyword      | null         | null          | computed       | used            | null               | null
+_hops        | integer      | null         | null          | computed       | null            | null               | null
+_path        | keyword      | null         | null          | computed       | null            | null               | null
+_truncated   | boolean      | null         | null          | computed       | null            | null               | null
+;
+
+describeMatchKeepsUnits
+required_capability: describe_graph
+
+GRAPH
+  EDGE runs_in pod -> cluster (FROM k8s) ON pod -> cluster TIME @timestamp
+| MATCH FROM pod AS p VIA runs_in AS r WHERE r.@timestamp >= "2020-01-01" TO cluster AS c
+| DESCRIBE
+| WHERE name IN ("p", "c", "r.@timestamp", "r.pod", "r.cluster", "r.network.total_bytes_in", "r.network.eth0.rx")
+| KEEP name, role, field, origin, metric_type, unit, element, graph_role, references
+;
+
+name:keyword | role:keyword | field:keyword | origin:keyword | metric_type:keyword | unit:keyword | element:keyword | graph_role:keyword | references:keyword
+p                        | dimension    | pod                    | renamed        | null                | null         | pod             | key                | null
+c                        | dimension    | cluster                | renamed        | null                | null         | cluster         | key                | null
+r.@timestamp             | time         | @timestamp             | renamed        | null                | null         | runs_in         | time               | null
+r.cluster                | dimension    | cluster                | renamed        | null                | null         | runs_in         | target             | cluster
+r.network.eth0.rx        | metric       | network.eth0.rx        | renamed        | gauge               | packets      | runs_in         | null               | null
+r.network.total_bytes_in | metric       | network.total_bytes_in | renamed        | counter             | bytes        | runs_in         | null               | null
+r.pod                    | dimension    | pod                    | renamed        | null                | null         | runs_in         | source             | pod
+;
+
+describeQuantifiedMatch
+required_capability: describe_graph
+
+GRAPH
+  NODE service (FROM graph_services) KEY service
+  EDGE depends_on service -> service (FROM graph_deps) ON from -> to
+| MATCH SHORTEST FROM service AS s WHERE s == "checkout" VIA depends_on HOPS(1, 3) TO service AS d
+| DESCRIBE
+| KEEP name, type, field, origin, element, graph_role, references
+;
+
+name:keyword | type:keyword | field:keyword | origin:keyword | element:keyword | graph_role:keyword | references:keyword
+s            | keyword      | service       | renamed        | service         | key                | null
+s.service    | keyword      | service       | renamed        | service         | key                | null
+s.team       | keyword      | team          | renamed        | service         | null               | null
+d            | keyword      | service       | renamed        | service         | key                | null
+d.service    | keyword      | service       | renamed        | service         | key                | null
+d.team       | keyword      | team          | renamed        | service         | null               | null
+_hops        | integer      | null          | computed       | null            | null               | null
+_path        | keyword      | null          | computed       | null            | null               | service
+_truncated   | boolean      | null          | computed       | null            | null               | null
+;
+
+describePipedMatchAfterRename
+required_capability: describe_graph
+
+FROM graph_accounts
+| WHERE flagged
+| MATCH (GRAPH
+    NODE account (FROM graph_accounts) KEY account_id
+    NODE device (FROM graph_devices) KEY device_id
+    EDGE used account -> device (FROM graph_transactions) ON user_id -> device_id TIME @timestamp) FROM account ON account_id AS a
+    VIA used AS u WHERE u.@timestamp >= "2026-01-01" TO device AS d
+| RENAME u.amount AS spent
+| EVAL day = DATE_TRUNC(1 day, u.@timestamp)
+| DESCRIBE
+| WHERE name IN ("account_id", "a", "a.risk", "spent", "day", "d.os", "_truncated")
+| KEEP name, field, origin, role, interval, element, graph_role, references
+;
+
+name:keyword | field:keyword | origin:keyword | role:keyword | interval:keyword | element:keyword | graph_role:keyword | references:keyword
+account_id   | account_id    | mapped         | attribute    | null             | null            | null               | null
+a            | account_id    | renamed        | attribute    | null             | account         | key                | null
+a.risk       | risk          | renamed        | numeric      | null             | account         | null               | null
+d.os         | os            | renamed        | attribute    | null             | device          | null               | null
+spent        | amount        | renamed        | numeric      | null             | used            | null               | null
+_truncated   | null          | computed       | null         | null             | null            | null               | null
+day          | null          | computed       | time         | 1 day            | null            | null               | null
+;
+
+describeGraphView
+required_capability: describe_graph
+
+FROM graph_services_view
+| DESCRIBE
+| KEEP name, field, origin, element, graph_role, references
+;
+
+name:keyword | field:keyword | origin:keyword | element:keyword | graph_role:keyword | references:keyword
+service.service | service       | mapped         | service         | key                | null
+service.team    | team          | mapped         | service         | null               | null
+depends_on.from | from          | mapped         | depends_on      | source             | service
+depends_on.to   | to            | mapped         | depends_on      | target             | service
+;
+
+// A condition can name the elements before its own: b is checked against a while walking.
+conditionOnAnEarlierNode
+required_capability: graph_conditions_across_elements
+
+GRAPH
+  NODE account (FROM graph_accounts) KEY account_id
+  NODE device (FROM graph_devices) KEY device_id
+  EDGE used account -> device (FROM graph_transactions | STATS txns = COUNT(*), amount = SUM(amount) BY user_id, device_id) ON user_id -> device_id
+| MATCH FROM account AS a WHERE a.flagged
+    VIA used TO device AS d
+    VIA INCOMING used TO account AS b WHERE b != a
+| KEEP a, d, d.os, b, b.name
+;
+
+a:keyword | d:keyword | d.os:keyword | b:keyword | b.name:keyword
+a1        | d1        | ios          | a2        | Bob
+;
+
+conditionOnEarlierFields
+required_capability: graph_conditions_across_elements
+
+GRAPH
+  NODE account (FROM graph_accounts) KEY account_id
+  NODE device (FROM graph_devices) KEY device_id
+  EDGE used account -> device (FROM graph_transactions | STATS txns = COUNT(*), amount = SUM(amount) BY user_id, device_id) ON user_id -> device_id
+| MATCH FROM account AS a WHERE a.risk > 30
+    VIA used TO device AS d
+    VIA INCOMING used TO account AS b WHERE b.risk < a.risk AND b.name != "Dan"
+| KEEP a, a.risk, d, b, b.risk
+| SORT a
+;
+
+a:keyword | a.risk:integer | d:keyword | b:keyword | b.risk:integer
+a1        | 90             | d1        | a2        | 20
+a3        | 40             | d2        | a2        | 20
+;
+
+// An edge can be compared with the edge before it: money that moves on in a smaller amount.
+conditionOnAnEarlierEdge
+required_capability: graph_conditions_across_elements
+
+GRAPH
+  NODE account (FROM graph_bank_accounts) KEY account_id
+  EDGE sent account -> account (FROM graph_transfers) ON from_account -> to_account
+| MATCH FROM account AS a WHERE a == "c1"
+    VIA sent AS t TO account AS b
+    VIA sent AS u WHERE u.amount < t.amount TO account AS c
+| KEEP a, t.amount, b, u.amount, c
+;
+
+a:keyword | t.amount:long | b:keyword | u.amount:long | c:keyword
+c1        | 500           | c2        | 450           | c3
+;
+
+// Nodes without a source are compared by their keys.
+conditionOnKeysWithoutNodeSource
+required_capability: graph_conditions_across_elements
+
+GRAPH
+  EDGE sent account -> account (FROM graph_transfers) ON from_account -> to_account
+| MATCH FROM account AS a WHERE a == "c2" VIA sent TO account AS b VIA sent TO account AS c WHERE c != b
+| KEEP a, b, c
+;
+
+a:keyword | b:keyword | c:keyword
+c2        | c3        | m1
+;
+
+// A field of the element's own source wins over an element of that name: here name is b's own field, not node [name].
+conditionOwnFieldWinsOverAnElement
+required_capability: graph_conditions_across_elements
+
+GRAPH
+  NODE account (FROM graph_accounts) KEY account_id
+  NODE device (FROM graph_devices) KEY device_id
+  EDGE used account -> device (FROM graph_transactions | STATS txns = COUNT(*), amount = SUM(amount) BY user_id, device_id) ON user_id -> device_id
+| MATCH FROM account AS name WHERE name.flagged
+    VIA used TO device AS d
+    VIA INCOMING used TO account AS b WHERE name == "Bob"
+| KEEP name, d, b
+;
+
+name:keyword | d:keyword | b:keyword
+a1           | d1        | a2
+;
+
+// A quantified walk's end node can be compared with its start: money that comes back to a different account it left from.
+conditionOnTheEndOfAQuantifiedEdge
+required_capability: graph_conditions_across_elements
+
+GRAPH
+  NODE account (FROM graph_bank_accounts) KEY account_id
+  EDGE sent account -> account (FROM graph_transfers) ON from_account -> to_account
+| MATCH SHORTEST FROM account AS a WHERE a.mule == false
+    VIA sent HOPS(1, 3) TO account AS b WHERE b.mule == a.mule AND b != a
+| KEEP a, b, _hops
+| SORT a, b
+;
+
+a:keyword | b:keyword | _hops:integer
+c1        | c2        | 1
+c1        | c3        | 1
+c2        | c1        | 3
+c2        | c3        | 1
+c3        | c1        | 2
+c3        | c2        | 3
+;
+
+// Read as a table, a graph is its edge list: one row per link.
+graphIsItsEdgeList
+required_capability: graph_edge_list
+
+FROM graph_services_view
+| SORT _src, _dst
+;
+
+_src:keyword | _dst:keyword | _type:keyword | _target:keyword | from:keyword | to:keyword
+cart          | session     | depends_on    | to              | cart         | session
+checkout      | cart        | depends_on    | to              | checkout     | cart
+checkout      | payments    | depends_on    | to              | checkout     | payments
+db            | checkout    | depends_on    | to              | db           | checkout
+ledger        | db          | depends_on    | to              | ledger       | db
+payments      | ledger      | depends_on    | to              | payments     | ledger
+;
+
+// The edge list is a table like any other.
+graphEdgeListStats
+required_capability: graph_edge_list
+
+FROM graph_services_view
+| STATS links = COUNT(*) BY _src
+| SORT links DESC, _src
+| LIMIT 2
+;
+
+links:long | _src:keyword
+2          | checkout
+1          | cart
+;
+
+// Every edge type, and every value of a pointer field, is a link; _target says which column it came from.
+graphEdgeListOverSeveralTypes
+required_capability: graph_edge_list
+
+GRAPH
+  NODE entity (FROM graph_entities) KEY entity.id
+  EDGE can_assume entity -> entity (FROM graph_entities) ON entity.id -> entity.relationships.can_assume
+  EDGE reaches entity -> entity (FROM graph_entities) ON entity.id -> entity.relationships.can_assume, entity.relationships.can_connect
+| WHERE _type == "reaches" OR _src == "user:john"
+| KEEP _src, _dst, _type, _target, entity.type
+| SORT _type, _src, _dst
+;
+
+_src:keyword | _dst:keyword  | _type:keyword | _target:keyword                  | entity.type:keyword
+user:john     | role:reader  | can_assume    | entity.relationships.can_assume  | user
+host:i-1      | bucket:logs  | reaches       | entity.relationships.can_connect | host
+role:admin    | host:i-1     | reaches       | entity.relationships.can_connect | role
+role:admin    | host:i-2     | reaches       | entity.relationships.can_connect | role
+role:reader   | role:admin   | reaches       | entity.relationships.can_assume  | role
+user:jane     | host:i-2     | reaches       | entity.relationships.can_connect | user
+user:john     | role:reader  | reaches       | entity.relationships.can_assume  | user
+;
+
+// The services an application reaches, by the shortest route.
+netShortest
+required_capability: graph_match
+
+FROM graph_net
+| MATCH SHORTEST FROM device WHERE id == "app"
+    VIA link HOPS(1, 3) WHERE bucket >= "2026-09-01T09:00:00Z" AND bucket < "2026-09-01T09:05:00Z"
+    TO device AS service WHERE role == "service"
+| KEEP service, _hops, _path
+| SORT service
+;
+
+service:keyword | _hops:integer | _path:keyword
+api             | 2             | [app, r1, api]
+dns             | 2             | [app, r1, dns]
+;
+
+// SHORTEST is short for MIN(_hops).
+netFewestHops
+required_capability: graph_match
+
+FROM graph_net
+| MATCH MIN(_hops) FROM device WHERE id == "app"
+    VIA link HOPS(1, 3) WHERE bucket >= "2026-09-01T09:00:00Z" AND bucket < "2026-09-01T09:05:00Z"
+    TO device AS service WHERE role == "service"
+| KEEP service, _hops, _path
+| SORT service
+;
+
+service:keyword | _hops:integer | _path:keyword
+api             | 2             | [app, r1, api]
+dns             | 2             | [app, r1, dns]
+;
+
+// ALL returns every route within the bounds.
+netAllRoutes
+required_capability: graph_match
+
+FROM graph_net
+| MATCH ALL FROM device WHERE id == "app"
+    VIA link HOPS(1, 3) WHERE bucket >= "2026-09-01T09:00:00Z" AND bucket < "2026-09-01T09:05:00Z"
+    TO device AS service WHERE role == "service"
+| KEEP service, _hops, _path
+| EVAL via = MV_SLICE(_path, 1)
+| SORT service, _hops, via
+| DROP via
+;
+
+service:keyword | _hops:integer | _path:keyword
+api             | 2             | [app, r1, api]
+api             | 3             | [app, r2, r3, api]
+dns             | 2             | [app, r1, dns]
+dns             | 2             | [app, r2, dns]
+;
+
+// The fields of a named step with HOPS are lists, in route order.
+netValuesAlongTheRoute
+required_capability: graph_match
+
+FROM graph_net
+| MATCH SHORTEST FROM device WHERE id == "app"
+    VIA link AS hop HOPS(1, 3) WHERE bucket >= "2026-09-01T09:00:00Z" AND bucket < "2026-09-01T09:05:00Z"
+    TO device AS service WHERE role == "service"
+| EVAL total_ms = MV_SUM(hop.latency_ms), min_mbps = MV_MIN(hop.capacity_mbps)
+| KEEP service, _path, hop.latency_ms, total_ms, min_mbps
+| SORT service
+;
+
+service:keyword | _path:keyword  | hop.latency_ms:integer | total_ms:integer | min_mbps:integer
+api             | [app, r1, api] | [5, 3]                 | 8                | 100
+dns             | [app, r1, dns] | [5, 4]                 | 9                | 100
+;
+
+// BY walks once per window, over the links of that window only.
+netWalkPerWindow
+required_capability: graph_match
+
+FROM graph_net
+| MATCH SHORTEST FROM device WHERE id == "app"
+    VIA link AS hop HOPS(1, 3) WHERE bucket >= "2026-09-01T09:00:00Z"
+    TO device AS service WHERE role == "service"
+    BY bucket
+| EVAL total_ms = MV_SUM(hop.latency_ms)
+| KEEP service, bucket, total_ms
+| SORT service, bucket
+;
+
+service:keyword | bucket:date              | total_ms:integer
+api             | 2026-09-01T09:00:00.000Z | 8
+api             | 2026-09-01T09:05:00.000Z | 12
+dns             | 2026-09-01T09:00:00.000Z | 9
+;
+
+// The route of lowest total latency can have more hops than the shortest one.
+netFastestRoute
+required_capability: graph_match
+
+FROM graph_net
+| MATCH MIN(SUM(hop.latency_ms)) FROM device WHERE id == "app"
+    VIA link AS hop HOPS(1, 3) WHERE bucket >= "2026-09-01T09:00:00Z" AND bucket < "2026-09-01T09:05:00Z"
+    TO device AS service WHERE role == "service"
+| KEEP service, _path, hop.latency_ms, _cost
+| SORT service
+;
+
+service:keyword | _path:keyword      | hop.latency_ms:integer | _cost:long
+api             | [app, r2, r3, api] | [2, 1, 1]              | 4
+dns             | [app, r1, dns]     | [5, 4]                 | 9
+;
+
+// One best route per window.
+netFastestRoutePerWindow
+required_capability: graph_match
+
+FROM graph_net
+| MATCH MIN(SUM(hop.latency_ms)) FROM device WHERE id == "app"
+    VIA link AS hop HOPS(1, 3) WHERE bucket >= "2026-09-01T09:00:00Z"
+    TO device AS service WHERE role == "service"
+    BY bucket
+| KEEP service, bucket, _hops, _cost
+| SORT service, bucket
+;
+
+service:keyword | bucket:date              | _hops:integer | _cost:long
+api             | 2026-09-01T09:00:00.000Z | 3             | 4
+api             | 2026-09-01T09:05:00.000Z | 2             | 12
+dns             | 2026-09-01T09:00:00.000Z | 2             | 9
+;
+
+// The widest route: its narrowest link is as wide as possible.
+netWidestRoute
+required_capability: graph_match
+
+FROM graph_net
+| MATCH MAX(MIN(hop.capacity_mbps)) FROM device WHERE id == "app"
+    VIA link AS hop HOPS(1, 3) WHERE bucket >= "2026-09-01T09:00:00Z" AND bucket < "2026-09-01T09:05:00Z"
+    TO device AS service WHERE role == "service"
+| KEEP service, _path, _cost
+| SORT service
+;
+
+service:keyword | _path:keyword      | _cost:long
+api             | [app, r2, r3, api] | 1000
+dns             | [app, r1, dns]     | 100
+;
+
+// The route whose slowest link is the fastest.
+netSmallestWorstLink
+required_capability: graph_match
+
+FROM graph_net
+| MATCH MIN(MAX(hop.latency_ms)) FROM device WHERE id == "app"
+    VIA link AS hop HOPS(1, 3) WHERE bucket >= "2026-09-01T09:00:00Z" AND bucket < "2026-09-01T09:05:00Z"
+    TO device AS service WHERE role == "service"
+| KEEP service, _path, _cost
+| SORT service
+;
+
+service:keyword | _path:keyword      | _cost:long
+api             | [app, r2, r3, api] | 2
+dns             | [app, r1, dns]     | 5
+;
+
+// Start from the rows of another query.
+netRouteFromEveryAlertedDevice
+required_capability: graph_match
+
+FROM graph_net_devices
+| WHERE id IN ("r1", "r2")
+| MATCH graph_net SHORTEST FROM device ON id
+    VIA link HOPS(1, 3) WHERE bucket >= "2026-09-01T09:00:00Z" AND bucket < "2026-09-01T09:05:00Z"
+    TO device AS service WHERE role == "service"
+| KEEP id, service, _hops
+| SORT id, service
+;
+
+id:keyword | service:keyword | _hops:integer
+r1         | api             | 1
+r1         | dns             | 1
+r2         | api             | 2
+r2         | dns             | 1
+;
+
+// A list with a missing value is null. With ALL every link counts, here the two measurements of app to r1.
+netListWithAMissingValue
+required_capability: graph_match
+
+GRAPH
+  NODE device (FROM graph_net_devices) KEY id
+  EDGE link (FROM graph_net_links | WHERE @timestamp < "2026-09-01T09:05:00Z" | EVAL ms = CASE(src == "r1", null, latency_ms)) ON src -> dst
+| MATCH ALL FROM device WHERE id == "app" VIA link AS hop HOPS(1, 3) TO device WHERE id == "api"
+| KEEP _hops, hop.ms, hop.capacity_mbps
+| SORT _hops
+| LIMIT 3
+;
+
+_hops:integer | hop.ms:integer | hop.capacity_mbps:integer
+2             | null           | [1000, 100]
+2             | null           | [1000, 100]
+3             | [2, 1, 1]      | [1000, 1000, 1000]
+;
+
+// Links with no cost or a negative one are not followed, and of two links the cheapest is.
+netLinkWithoutAUsableCost
+required_capability: graph_match
+
+GRAPH
+  NODE device (FROM graph_net_devices) KEY id
+  EDGE link (FROM graph_net_links | WHERE @timestamp < "2026-09-01T09:05:00Z" | EVAL ms = CASE(src == "r3", -1, dst == "dns", null, latency_ms)) ON src -> dst
+| MATCH MIN(SUM(hop.ms)) FROM device WHERE id == "app" VIA link AS hop HOPS(0, 3) TO device AS d
+| KEEP d, _hops, _cost, hop.ms
+| SORT d
+;
+
+d:keyword | _hops:integer | _cost:long | hop.ms:integer
+api       | 2             | 7          | [4, 3]
+app       | 0             | 0          | null
+r1        | 1             | 4          | 4
+r2        | 1             | 2          | 2
+r3        | 2             | 3          | [2, 1]
+;
+
+// The type of each link of the route. The node types can be left out with a single NODE.
+entityTypesAlongTheRoute
+required_capability: graph_match
+
+GRAPH
+  NODE entity (FROM graph_entities) KEY entity.id
+  EDGE can_assume (FROM graph_entities) ON entity.id -> entity.relationships.can_assume
+  EDGE can_connect (FROM graph_entities) ON entity.id -> entity.relationships.can_connect
+| MATCH SHORTEST FROM entity WHERE entity.id == "user:john" VIA can_assume, can_connect AS r HOPS(1, 3) TO entity AS t
+| KEEP t, r._type
+| SORT t
+;
+
+t:keyword   | r._type:keyword
+host:i-1    | [can_assume, can_assume, can_connect]
+host:i-2    | [can_assume, can_assume, can_connect]
+role:admin  | [can_assume, can_assume]
+role:reader | can_assume
+;
+
+// A WHERE after the MATCH filters the walk as one inside of it does.
+filterAfterMatch
+required_capability: graph_match
+
+FROM graph_services_view
+| MATCH SHORTEST FROM service AS s WHERE s.service IN ("checkout", "payments") VIA depends_on HOPS(1, 3) TO service AS d
+| WHERE s == "checkout" AND d.team == "platform" AND _hops < 3
+| KEEP s, d, _path
+;
+
+s:keyword | d:keyword | _path:keyword
+checkout  | session   | [checkout, cart, session]
+;
+
+// The window of a walk filters the links it reads.
+filterAfterMatchOnTheWindow
+required_capability: graph_match
+
+FROM graph_net
+| MATCH SHORTEST FROM device WHERE id == "app"
+    VIA link HOPS(1, 3) WHERE bucket >= "2026-09-01T09:00:00Z"
+    TO device AS service
+    BY bucket
+| WHERE bucket == "2026-09-01T09:05:00Z" AND service.role == "service"
+| KEEP service, bucket, _path
+;
+
+service:keyword | bucket:date              | _path:keyword
+api             | 2026-09-01T09:05:00.000Z | [app, r1, api]
+;

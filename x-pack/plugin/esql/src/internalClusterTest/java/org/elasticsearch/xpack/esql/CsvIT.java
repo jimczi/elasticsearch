@@ -157,6 +157,7 @@ public class CsvIT extends ESTestCase {
     private static final String ML_ANOMALIES_DATASET = ".ml-anomalies-shared";
     private static final Set<String> GROUPS_WITH_VIEWS = Set.of(
         "views",
+        "graph-match",
         "approximation",
         "unmapped-load",
         "unmapped-load-all",
@@ -513,6 +514,10 @@ public class CsvIT extends ESTestCase {
         // by default the fetch phase runs only where it pays off, the pragma runs it for every plan that can use it
         if (randomBoolean()) {
             pragmaSettings.put(QueryPragmas.FETCH_PHASE.getKey(), true);
+        }
+        if (randomBoolean()) {
+            // MATCH reads its frontier in batches of this many keys
+            pragmaSettings.put("graph_keys_per_query", between(1, 5));
         }
         pragmaSettings.put(transformed.extraPragmas());
         testCase.pragmas.forEach(pragmaSettings::put);

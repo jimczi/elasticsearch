@@ -1,0 +1,1 @@
+{ "properties": { "@timestamp": { "type": "date" }, "source": { "properties": { "ip": { "type": "ip" } } }, "destination": { "properties": { "ip": { "type": "ip" } } }, "network": { "properties": { "bytes": { "type": "long" } } }, "event": { "properties": { "action": { "type": "keyword" } } } } }

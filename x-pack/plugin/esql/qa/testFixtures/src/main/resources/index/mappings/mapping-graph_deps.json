@@ -1,0 +1,1 @@
+{ "properties": { "from": { "type": "keyword" }, "to": { "type": "keyword" } } }

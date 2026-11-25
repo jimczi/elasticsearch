@@ -1,0 +1,1 @@
+{ "properties": { "@timestamp": { "type": "date" }, "from_account": { "type": "keyword" }, "to_account": { "type": "keyword" }, "amount": { "type": "long" } } }

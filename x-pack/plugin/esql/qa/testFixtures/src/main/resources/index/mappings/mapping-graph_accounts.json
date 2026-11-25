@@ -1,0 +1,1 @@
+{ "properties": { "account_id": { "type": "keyword" }, "name": { "type": "keyword" }, "flagged": { "type": "boolean" }, "risk": { "type": "integer" } } }

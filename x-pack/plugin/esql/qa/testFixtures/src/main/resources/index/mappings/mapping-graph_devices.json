@@ -1,0 +1,1 @@
+{ "properties": { "device_id": { "type": "keyword" }, "os": { "type": "keyword" } } }

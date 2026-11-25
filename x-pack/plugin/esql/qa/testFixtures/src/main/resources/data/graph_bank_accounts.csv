@@ -1,0 +1,6 @@
+account_id:keyword,owner:keyword,mule:boolean
+c1,Customer One,false
+c2,Customer Two,false
+c3,Customer Three,false
+m1,Mule One,true
+m2,Mule Two,true

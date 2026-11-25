@@ -1,0 +1,1 @@
+{ "properties": { "account_id": { "type": "keyword" }, "owner": { "type": "keyword" }, "mule": { "type": "boolean" } } }

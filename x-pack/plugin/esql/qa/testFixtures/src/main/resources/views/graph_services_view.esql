@@ -1,0 +1,3 @@
+GRAPH
+  NODE service (FROM graph_services) KEY service
+  EDGE depends_on service -> service (FROM graph_deps) ON from -> to

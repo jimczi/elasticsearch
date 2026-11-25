@@ -1,0 +1,3 @@
+FROM graph_flows
+| STATS flows = COUNT(*), bytes = SUM(network.bytes)
+    BY src = source.ip, dst = destination.ip, action = event.action, minute = DATE_TRUNC(1 minute, @timestamp)

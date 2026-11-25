@@ -1,0 +1,1 @@
+{ "properties": { "service": { "type": "keyword" }, "team": { "type": "keyword" } } }

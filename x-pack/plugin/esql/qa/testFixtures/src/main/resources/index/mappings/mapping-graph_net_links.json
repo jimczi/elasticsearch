@@ -1,0 +1,9 @@
+{
+  "properties": {
+    "@timestamp": { "type": "date" },
+    "src": { "type": "keyword" },
+    "dst": { "type": "keyword" },
+    "latency_ms": { "type": "integer" },
+    "capacity_mbps": { "type": "integer" }
+  }
+}

@@ -1,0 +1,9 @@
+id:keyword,type:keyword,title:text,source:keyword,target:keyword,description:text
+c-868037,entity.customer,Member 868037,,,
+c-412205,entity.customer,Member 412205,,,
+k-upgrade,entity.case,Cancelled flight lost upgrade,,,
+k-seat,entity.case,Seat lost on rebooked flight,,,
+k-refund,entity.case,Refund not received,,,
+r1,relationship.reported,,c-868037,k-upgrade,Reported after a cancelled Halifax Vancouver flight
+r2,relationship.reported,,c-868037,k-seat,Reported when the rebooking after a cancelled flight lost the seat
+r3,relationship.reported,,c-412205,k-refund,Agent promised a refund that never arrived

@@ -1,0 +1,7 @@
+GRAPH
+  NODE device (FROM graph_net_devices) KEY id
+  EDGE link
+    (FROM graph_net_links
+     | STATS latency_ms = MAX(latency_ms), capacity_mbps = MIN(capacity_mbps)
+         BY src, dst, bucket = BUCKET(@timestamp, 5 minutes))
+    ON src -> dst TIME bucket

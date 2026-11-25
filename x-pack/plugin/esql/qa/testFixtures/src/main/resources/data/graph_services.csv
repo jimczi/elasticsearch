@@ -1,0 +1,7 @@
+service:keyword,team:keyword
+checkout,shop
+payments,billing
+cart,shop
+ledger,billing
+session,platform
+db,platform

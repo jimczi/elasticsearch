@@ -266,6 +266,10 @@ public abstract class AbstractEsqlIntegTestCase extends ESIntegTestCase {
             if (randomBoolean()) {
                 settings.put("time_series_single_pass", randomBoolean());
             }
+            if (randomBoolean()) {
+                // MATCH reads its frontier in batches of this many keys
+                settings.put("graph_keys_per_query", between(1, 5));
+            }
         }
         return new QueryPragmas(settings.build());
     }

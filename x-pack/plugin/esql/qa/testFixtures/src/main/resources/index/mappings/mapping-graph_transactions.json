@@ -1,0 +1,1 @@
+{ "properties": { "@timestamp": { "type": "date" }, "user_id": { "type": "keyword" }, "device_id": { "type": "keyword" }, "amount": { "type": "long" } } }
