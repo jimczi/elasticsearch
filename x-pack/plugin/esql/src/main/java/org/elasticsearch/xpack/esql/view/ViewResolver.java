@@ -558,7 +558,8 @@ public class ViewResolver {
                     boundaryPreservation,
                     planSize,
                     planListener.delegateFailureAndWrap((l, result) -> {
-                        plan.forEachDown(resolvedPlans::add);
+                        // Only the relation is done: a sibling, such as the graph a piped MATCH names, still resolves.
+                        ur.forEachDown(resolvedPlans::add);
                         // Also mark the resolved result subtree so transformDown does not
                         // re-process view-body nodes the UnresolvedRelation was replaced with.
                         result.forEachDown(resolvedPlans::add);
