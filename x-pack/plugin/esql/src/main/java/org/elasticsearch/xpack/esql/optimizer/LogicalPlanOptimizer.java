@@ -66,6 +66,7 @@ import org.elasticsearch.xpack.esql.optimizer.rules.logical.PushDownFilterBelowA
 import org.elasticsearch.xpack.esql.optimizer.rules.logical.PushDownFilterIntoInlineJoinAggregate;
 import org.elasticsearch.xpack.esql.optimizer.rules.logical.PushDownFiltersIntoFork;
 import org.elasticsearch.xpack.esql.optimizer.rules.logical.PushDownInferencePlan;
+import org.elasticsearch.xpack.esql.optimizer.rules.logical.PushDownJoinBelowAggregate;
 import org.elasticsearch.xpack.esql.optimizer.rules.logical.PushDownLimitAndOrderByIntoMergePlan;
 import org.elasticsearch.xpack.esql.optimizer.rules.logical.PushDownRegexExtract;
 import org.elasticsearch.xpack.esql.optimizer.rules.logical.PushLimitIntoEqlRelation;
@@ -145,7 +146,7 @@ public class LogicalPlanOptimizer extends ParameterizedRuleExecutor<LogicalPlan,
         substitutions(),
         operators(),
         new Batch<>("Push Filters Into Inline Stats", Limiter.ONCE, new PushDownFilterIntoInlineJoinAggregate()),
-        new Batch<>("Push Filters Below Stats", Limiter.ONCE, new PushDownFilterBelowAggregate()),
+        new Batch<>("Push Filters Below Stats", Limiter.ONCE, new PushDownFilterBelowAggregate(), new PushDownJoinBelowAggregate()),
         // After operators() has pushed the filters down to the relations, and before the relations are wrapped below.
         selectSlices(),
         // After operators() has converged, so the UnionAll pushdowns gated on PushDownUtils.isLeafUnionAll
