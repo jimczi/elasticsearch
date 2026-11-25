@@ -21,6 +21,7 @@ import org.elasticsearch.xpack.esql.core.type.DataType;
 import org.elasticsearch.xpack.esql.plan.logical.ExecutesOn.ExecuteLocation;
 import org.elasticsearch.xpack.esql.plan.logical.LogicalPlan;
 import org.elasticsearch.xpack.esql.plan.logical.SortPreserving;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphMatchResult;
 import org.elasticsearch.xpack.esql.plan.logical.local.LocalRelation;
 
 import java.io.IOException;
@@ -31,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import static java.util.function.Predicate.not;
 import static java.util.stream.Stream.concat;
@@ -118,7 +120,12 @@ public class HashJoin extends Join implements SubPlanJoin, SortPreserving {
         /**
          * The ES|QL {@code INNER JOIN} command: as {@link #ESQL_LEFT_OUTER_JOIN}, but a probe row that matches nothing is dropped.
          */
-        ESQL_INNER_JOIN(JoinTypes.INNER);
+        ESQL_INNER_JOIN(JoinTypes.INNER),
+        /**
+         * The input of a piped {@code MATCH} joined with its matches: the build keys are unique, and a probe key with several
+         * values matches the build row of each. It runs on the coordinator.
+         */
+        ESQL_MATCH(JoinTypes.INNER);
 
         private final JoinType joinType;
 
@@ -226,7 +233,7 @@ public class HashJoin extends Join implements SubPlanJoin, SortPreserving {
     public boolean unique() {
         return switch (kind) {
             case PROMQL_ONE_TO_ONE -> true;
-            case PROMQL_MANY_TO_ONE, ESQL_LEFT_OUTER_JOIN, ESQL_INNER_JOIN -> false;
+            case PROMQL_MANY_TO_ONE, ESQL_LEFT_OUTER_JOIN, ESQL_INNER_JOIN, ESQL_MATCH -> false;
         };
     }
 
@@ -235,7 +242,7 @@ public class HashJoin extends Join implements SubPlanJoin, SortPreserving {
      */
     public boolean repeatedKeys() {
         return switch (kind) {
-            case PROMQL_ONE_TO_ONE, PROMQL_MANY_TO_ONE -> false;
+            case PROMQL_ONE_TO_ONE, PROMQL_MANY_TO_ONE, ESQL_MATCH -> false;
             case ESQL_LEFT_OUTER_JOIN, ESQL_INNER_JOIN -> true;
         };
     }
@@ -247,7 +254,7 @@ public class HashJoin extends Join implements SubPlanJoin, SortPreserving {
      */
     public boolean buildSideIsSeparateQuery() {
         return switch (kind) {
-            case PROMQL_ONE_TO_ONE, PROMQL_MANY_TO_ONE -> false;
+            case PROMQL_ONE_TO_ONE, PROMQL_MANY_TO_ONE, ESQL_MATCH -> false;
             case ESQL_LEFT_OUTER_JOIN, ESQL_INNER_JOIN -> true;
         };
     }
@@ -258,7 +265,7 @@ public class HashJoin extends Join implements SubPlanJoin, SortPreserving {
      */
     private String esqlCommand() {
         return switch (kind) {
-            case PROMQL_ONE_TO_ONE, PROMQL_MANY_TO_ONE -> null;
+            case PROMQL_ONE_TO_ONE, PROMQL_MANY_TO_ONE, ESQL_MATCH -> null;
             case ESQL_LEFT_OUTER_JOIN -> "LEFT OUTER JOIN";
             case ESQL_INNER_JOIN -> "INNER JOIN";
         };
@@ -267,8 +274,10 @@ public class HashJoin extends Join implements SubPlanJoin, SortPreserving {
     @Override
     public List<Attribute> output() {
         if (lazyOutput == null) {
+            // the matches of a MATCH only add the columns that are read
+            Predicate<Attribute> added = kind == Kind.ESQL_MATCH ? addedFields::contains : not(rightFields()::contains);
             lazyOutput = mergeOutputAttributes(
-                concat(right().output().stream().filter(not(rightFields()::contains)), leftFields().stream()).toList(),
+                concat(right().output().stream().filter(added), leftFields().stream()).toList(),
                 left().output().stream().filter(not(leftFields()::contains)).toList()
             );
         }
@@ -300,6 +309,14 @@ public class HashJoin extends Join implements SubPlanJoin, SortPreserving {
     @Override
     public boolean expressionsResolved() {
         return true;
+    }
+
+    /**
+     * The placeholder of a {@code MATCH} is filled by its walk, not run.
+     */
+    @Override
+    public boolean needsSubPlan() {
+        return right() instanceof GraphMatchResult == false;
     }
 
     @Override

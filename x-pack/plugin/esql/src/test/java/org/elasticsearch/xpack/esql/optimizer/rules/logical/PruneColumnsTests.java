@@ -18,6 +18,7 @@ import org.elasticsearch.xpack.esql.core.expression.ExternalMetadataAttribute;
 import org.elasticsearch.xpack.esql.core.expression.FieldAttribute;
 import org.elasticsearch.xpack.esql.core.expression.Literal;
 import org.elasticsearch.xpack.esql.core.expression.MetadataAttribute;
+import org.elasticsearch.xpack.esql.core.expression.Nullability;
 import org.elasticsearch.xpack.esql.core.expression.ReferenceAttribute;
 import org.elasticsearch.xpack.esql.core.expression.TimeSeriesMetadataAttribute;
 import org.elasticsearch.xpack.esql.core.type.DataType;
@@ -54,12 +55,15 @@ import org.elasticsearch.xpack.esql.plan.logical.Project;
 import org.elasticsearch.xpack.esql.plan.logical.TopN;
 import org.elasticsearch.xpack.esql.plan.logical.TsInfo;
 import org.elasticsearch.xpack.esql.plan.logical.UnionAll;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphMatchResult;
 import org.elasticsearch.xpack.esql.plan.logical.inference.DenseVector;
 import org.elasticsearch.xpack.esql.plan.logical.inference.Rerank;
+import org.elasticsearch.xpack.esql.plan.logical.join.HashJoin;
 import org.elasticsearch.xpack.esql.plan.logical.join.InlineJoin;
 import org.elasticsearch.xpack.esql.plan.logical.join.Join;
 import org.elasticsearch.xpack.esql.plan.logical.join.LookupJoin;
 import org.elasticsearch.xpack.esql.plan.logical.join.StubRelation;
+import org.elasticsearch.xpack.esql.plan.logical.local.EmptyLocalSupplier;
 import org.elasticsearch.xpack.esql.plan.logical.local.LocalRelation;
 
 import java.util.ArrayList;
@@ -2535,6 +2539,48 @@ public class PruneColumnsTests extends AbstractLogicalPlanOptimizerTests {
         );
         var limit = as(dissect.child(), Limit.class);
         as(limit.child(), LocalRelation.class);
+    }
+
+    /** The placeholder of a {@code MATCH} keeps only the columns the plan reads, so the walk computes no others. */
+    public void testPruneColumnsInGraphMatchResult() {
+        Attribute a = new ReferenceAttribute(EMPTY, "a", KEYWORD);
+        Attribute name = new ReferenceAttribute(EMPTY, "a.name", KEYWORD);
+        Attribute hops = new ReferenceAttribute(EMPTY, "hops", INTEGER);
+        GraphMatchResult placeholder = new GraphMatchResult(
+            EMPTY,
+            0,
+            GraphMatchResult.Part.MATCHES,
+            List.of(a, name, hops),
+            List.of(),
+            null
+        );
+
+        LogicalPlan result = new PruneColumns().apply(new Project(EMPTY, placeholder, List.of(hops)));
+        assertThat(as(as(result, Project.class).child(), GraphMatchResult.class).output(), contains(hops));
+
+        Count count = new Count(EMPTY, Literal.keyword(EMPTY, "*"));
+        result = new PruneColumns().apply(new Aggregate(EMPTY, placeholder, List.of(), List.of(new Alias(EMPTY, "c", count))));
+        assertThat(as(as(result, Aggregate.class).child(), GraphMatchResult.class).output(), hasSize(0));
+    }
+
+    /**
+     * A hash join adds only the build columns the plan reads, and its build side then keeps only those and the keys: the
+     * rows of a piped {@code MATCH} carry just the columns read.
+     */
+    public void testPruneColumnsInHashJoin() {
+        Attribute key = new ReferenceAttribute(EMPTY, "key", KEYWORD);
+        Attribute other = new ReferenceAttribute(EMPTY, "other", KEYWORD);
+        Attribute row = new ReferenceAttribute(EMPTY, "row", INTEGER);
+        Attribute team = new ReferenceAttribute(EMPTY, "d", "team", KEYWORD, Nullability.TRUE, null, false);
+        Attribute name = new ReferenceAttribute(EMPTY, "d", "name", KEYWORD, Nullability.TRUE, null, false);
+        LocalRelation input = new LocalRelation(EMPTY, List.of(key, other), EmptyLocalSupplier.EMPTY);
+        GraphMatchResult rows = new GraphMatchResult(EMPTY, 0, GraphMatchResult.Part.ROWS, List.of(row, team, name), List.of(), null);
+        HashJoin join = new HashJoin(EMPTY, input, rows, List.of(key), List.of(row), List.of(team, name), HashJoin.Kind.ESQL_MATCH);
+
+        LogicalPlan result = new PruneColumns().apply(new Project(EMPTY, join, List.of(key, team)));
+        HashJoin pruned = as(as(result, Project.class).child(), HashJoin.class);
+        assertThat(pruned.addedFields(), contains(team));
+        assertThat(as(pruned.right(), GraphMatchResult.class).output(), contains(row, team));
     }
 
     // === ExternalRelation pruning tests ===

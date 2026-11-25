@@ -208,6 +208,16 @@ public final class SubPlans {
     }
 
     /**
+     * Every plan that is still to run, as it is now: the main plan, then the right side of each join whose sub-plan has not run.
+     */
+    public List<LogicalPlan> plans() {
+        List<LogicalPlan> plans = new ArrayList<>(pending.size() + 1);
+        plans.add(mainPlan);
+        pending.values().forEach(subPlan -> plans.add(subPlan.rightSide));
+        return plans;
+    }
+
+    /**
      * For each sub-plan, by holder id, the ids of the sub-plans whose results it needs before it can run, as they were when the
      * plan was split.
      */
@@ -496,7 +506,7 @@ public final class SubPlans {
      * Rewrites the main plan and every sub-plan that has not run, one by one. This is for a rewrite of single nodes: each piece is
      * rewritten without the others, with holders where they meet.
      */
-    private void rewritePieces(UnaryOperator<LogicalPlan> rewrite) {
+    public void rewritePieces(UnaryOperator<LogicalPlan> rewrite) {
         mainPlan = rewrite.apply(mainPlan);
         mainPlan.setOptimized();
         for (Pending subPlan : pending.values()) {

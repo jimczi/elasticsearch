@@ -164,6 +164,17 @@ public final class QueryPragmas implements Writeable {
     public static final Setting<Integer> IN_SUBQUERY_HASH_JOIN_THRESHOLD = Setting.intSetting("in_subquery_hash_join_threshold", -1, -1);
 
     /**
+     * The most keys one step of a {@code MATCH} joins with in one query: a larger frontier is read in several.
+     */
+    public static final Setting<Integer> GRAPH_KEYS_PER_QUERY = Setting.intSetting("graph_keys_per_query", 10_000, 1);
+
+    /**
+     * Whether a {@code MATCH} keeps the documents of the nodes and edges it goes through, and reads their fields at the end for its
+     * matches only, rather than with every one of them.
+     */
+    public static final Setting<Boolean> GRAPH_LATE_FIELDS = Setting.boolSetting("graph_late_fields", true);
+
+    /**
      * The number of branches to execute in parallel. This is a safeguard to avoid overloading the cluster with too many parallel branches.
      * This applies to forks and subqueries.
      */
@@ -320,6 +331,8 @@ public final class QueryPragmas implements Writeable {
         EXTERNAL_DISTRIBUTION,
         EXTERNAL_PAGED_REDUCERS,
         IN_SUBQUERY_HASH_JOIN_THRESHOLD,
+        GRAPH_KEYS_PER_QUERY,
+        GRAPH_LATE_FIELDS,
         BRANCH_PARALLEL_DEGREE,
         MAX_BRANCH_COUNT,
         MAX_COMMAND_COUNT,
@@ -363,6 +376,14 @@ public final class QueryPragmas implements Writeable {
 
     public Settings getSettings() {
         return settings;
+    }
+
+    public int graphKeysPerQuery() {
+        return GRAPH_KEYS_PER_QUERY.get(settings);
+    }
+
+    public boolean graphLateFields() {
+        return GRAPH_LATE_FIELDS.get(settings);
     }
 
     public int exchangeBufferSize() {

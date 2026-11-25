@@ -32,8 +32,10 @@ import org.elasticsearch.xpack.esql.plan.logical.RegexExtract;
 import org.elasticsearch.xpack.esql.plan.logical.Sample;
 import org.elasticsearch.xpack.esql.plan.logical.UnaryPlan;
 import org.elasticsearch.xpack.esql.plan.logical.UnionAll;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphMatchResult;
 import org.elasticsearch.xpack.esql.plan.logical.highlight.HighlightSupport;
 import org.elasticsearch.xpack.esql.plan.logical.inference.DenseVector;
+import org.elasticsearch.xpack.esql.plan.logical.join.HashJoin;
 import org.elasticsearch.xpack.esql.plan.logical.join.InlineJoin;
 import org.elasticsearch.xpack.esql.plan.logical.join.MarkJoin;
 import org.elasticsearch.xpack.esql.plan.logical.local.LocalRelation;
@@ -88,6 +90,8 @@ public final class PruneColumns extends Rule<LogicalPlan, LogicalPlan> {
                     case EsRelation esr -> pruneColumnsInEsRelation(esr, used);
                     case ExternalRelation ext -> pruneColumnsInExternalRelation(ext, used);
                     case EqlRelation eql -> pruneColumnsInEqlRelation(eql, used);
+                    case GraphMatchResult graph -> pruneColumnsInGraphMatchResult(graph, used);
+                    case HashJoin hashJoin -> pruneColumnsInHashJoin(hashJoin, used);
                     case MergePlan mergePlan -> {
                         // Skip descending into the merge subtree: pruneColumnsInMergePlan handles Fork subplans
                         // internally, while UnionAll is left untouched except for leaf unions. Using skipBranch
@@ -278,6 +282,36 @@ public final class PruneColumns extends Rule<LogicalPlan, LogicalPlan> {
             return eql.output().equals(Analyzer.NO_FIELDS) ? eql : eql.withAttributes(Analyzer.NO_FIELDS);
         }
         return eql.withAttributes(remaining);
+    }
+
+    /**
+     * The join of the input of a {@code MATCH} with its matches only adds the columns something above reads. The matches are
+     * pruned below like any plan, to the keys and the added columns; a local relation, already computed, is left as is.
+     */
+    private static LogicalPlan pruneColumnsInHashJoin(HashJoin join, AttributeSet.Builder used) {
+        if (join.kind() != HashJoin.Kind.ESQL_MATCH || join.right() instanceof LocalRelation) {
+            return join;
+        }
+        List<Attribute> added = join.addedFields().stream().filter(used::contains).toList();
+        if (added.size() == join.addedFields().size()) {
+            return join;
+        }
+        return new HashJoin(
+            join.source(),
+            join.left(),
+            join.right(),
+            join.leftFields(),
+            join.rightFields(),
+            added,
+            join.kind(),
+            join.executesOn()
+        );
+    }
+
+    /** Prunes the columns of a {@code MATCH} placeholder: the walk only computes, and reads the fields of, the others. */
+    private static LogicalPlan pruneColumnsInGraphMatchResult(GraphMatchResult graph, AttributeSet.Builder used) {
+        var remaining = pruneUnusedAndAddReferences(graph.output(), used);
+        return remaining != null ? graph.withOutput(remaining) : graph;
     }
 
     // TODO: see ResolveUnmapped#patchMergePlan comment

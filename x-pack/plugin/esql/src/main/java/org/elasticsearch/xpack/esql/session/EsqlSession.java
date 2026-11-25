@@ -176,6 +176,7 @@ import org.elasticsearch.xpack.esql.plan.logical.UnresolvedEqlRelation;
 import org.elasticsearch.xpack.esql.plan.logical.UnresolvedExternalRelation;
 import org.elasticsearch.xpack.esql.plan.logical.UnresolvedIpLocation;
 import org.elasticsearch.xpack.esql.plan.logical.UnresolvedRelation;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphMatchResult;
 import org.elasticsearch.xpack.esql.plan.logical.join.AbstractInSubqueryJoin;
 import org.elasticsearch.xpack.esql.plan.logical.join.IndependentSubqueryJoin;
 import org.elasticsearch.xpack.esql.plan.logical.join.LookupJoin;
@@ -197,6 +198,7 @@ import org.elasticsearch.xpack.esql.plugin.QueryPragmas;
 import org.elasticsearch.xpack.esql.plugin.QuerySnapshot;
 import org.elasticsearch.xpack.esql.plugin.QuerySnapshots;
 import org.elasticsearch.xpack.esql.plugin.TransportActionServices;
+import org.elasticsearch.xpack.esql.session.graph.GraphMatchDriver;
 import org.elasticsearch.xpack.esql.telemetry.FeatureMetric;
 import org.elasticsearch.xpack.esql.telemetry.Metrics;
 import org.elasticsearch.xpack.esql.telemetry.PlanTelemetry;
@@ -341,6 +343,8 @@ public class EsqlSession {
     private final RemoteClusterService remoteClusterService;
     private final TransportService transportService;
     private final BlockFactory blockFactory;
+    /** The walks of the query's {@code MATCH} commands, which run one after the other. */
+    private List<GraphMatchDriver> graphMatchDrivers = List.of();
     private final ThreadPool threadPool;
     private final TransportActionServices services;
     private final Client client;
@@ -1017,10 +1021,18 @@ public class EsqlSession {
                     SubscribableListener.<LogicalPlan>newForked(l -> preOptimizedPlan(plan, logicalPlanPreOptimizer, planTimeProfile, l))
                         .<LogicalPlan>andThen((l, p) -> {
                             assert planningCpu.isMeteringCurrentThread() : "logical optimizer reached on an unmetered thread";
-                            preMapper.preMapper(
-                                new Versioned<>(optimizedPlan(p, logicalPlanOptimizer, planTimeProfile), minimumVersion),
-                                planningCpu.meteredCpu(l)
+                            GraphMatchDriver.Extracted graph = GraphMatchDriver.extract(
+                                p,
+                                hop -> optimizedPlan(hop, logicalPlanOptimizer, planTimeProfile),
+                                blockFactory,
+                                minimumVersion,
+                                plannerSettings.intermediateLocalRelationMaxSize(),
+                                configuration.pragmas().graphKeysPerQuery()
                             );
+                            graphMatchDrivers = graph.drivers();
+                            LogicalPlan optimized = optimizedPlan(graph.plan(), logicalPlanOptimizer, planTimeProfile);
+                            graphMatchDrivers.forEach(driver -> driver.applyPushdowns(optimized));
+                            preMapper.preMapper(new Versioned<>(optimized, minimumVersion), planningCpu.meteredCpu(l));
                         })
                         .<LogicalPlan>andThen(
                             (l, p) -> LogicalPlanPostOptimizer.INSTANCE.postOptimize(
@@ -1049,23 +1061,28 @@ public class EsqlSession {
                                 request,
                                 executionInfo,
                                 queryTask,
-                                p,
+                                GraphMatchDriver.reads(p, graphMatchDrivers),
                                 finalConfiguration,
                                 minimumVersion,
                                 l,
-                                ll -> executeOptimizedPlan(
-                                    request,
-                                    executionInfo,
-                                    planRunner,
-                                    p,
-                                    executionConfiguration,
-                                    foldContext,
-                                    new Holder<ApproximationDriver>(),
-                                    logicalPlanOptimizer.context(),
-                                    physicalPlanOptimizer,
-                                    planTimeProfile,
-                                    ll
-                                )
+                                ll -> {
+                                    if (executionInfo.querySnapshot() != null && configuration.pragmas().graphLateFields()) {
+                                        graphMatchDrivers.forEach(GraphMatchDriver::readFieldsLate);
+                                    }
+                                    executeOptimizedPlan(
+                                        request,
+                                        executionInfo,
+                                        planRunner,
+                                        p,
+                                        executionConfiguration,
+                                        foldContext,
+                                        new Holder<ApproximationDriver>(),
+                                        logicalPlanOptimizer.context(),
+                                        physicalPlanOptimizer,
+                                        planTimeProfile,
+                                        ll
+                                    );
+                                }
                             );
                         })
                         .<Versioned<Result>>andThen((l, r) -> {
@@ -1091,7 +1108,8 @@ public class EsqlSession {
                             executionInfo.queryProfile().foldCompletionExternalStats(executionInfo.externalPlanning());
                             l.onResponse(withAdditionalData);
                         })
-                        .addListener(listener);
+                        // the graph walk holds its rows until the main plan has read them, released on success and failure alike
+                        .addListener(ActionListener.runBefore(listener, () -> Releasables.close(graphMatchDrivers)));
                 }
 
                 @Override
@@ -1742,6 +1760,8 @@ public class EsqlSession {
      * @param onResult    callback that hands the subplan results to the plans that wait for them
      * @param cleanup     callback to release any resources hold by the subplan results
      * @param maxResultSize limit enforced while the subplan runs, or {@code null} if its result does not become a local relation
+     * @param preMappingVersion the minimum version to pre-map the subplan at before it runs, when it was built after the main
+     *                          plan was pre-mapped rather than cut out of it, else {@code null}
      */
     private record SubPlanAndCallback(
         int phaseId,
@@ -1752,8 +1772,24 @@ public class EsqlSession {
         boolean isApproximationCalibration,
         String kind,
         Source origin,
-        @Nullable ByteSizeValue maxResultSize
-    ) {};
+        @Nullable ByteSizeValue maxResultSize,
+        @Nullable TransportVersion preMappingVersion
+    ) {
+        SubPlanAndCallback preMapped(LogicalPlan plan) {
+            return new SubPlanAndCallback(
+                phaseId,
+                plan,
+                onResult,
+                cleanup,
+                isSubqueryJoinSubPlan,
+                isApproximationCalibration,
+                kind,
+                origin,
+                maxResultSize,
+                null
+            );
+        }
+    };
 
     /**
      * Returns the next subplan that has to be executed, or null when the main plan can run.
@@ -1761,9 +1797,22 @@ public class EsqlSession {
     private SubPlanAndCallback firstSubPlan(SubPlans subPlans, Configuration configuration, Holder<ApproximationDriver> approximation) {
         SubPlanAndCallback subPlanAndCallback = null;
 
+        // Each MATCH walks its graph before the plans that read its rows run
+        SubPlanAndCallback hop = nextGraphHop(subPlans);
+        if (hop != null) {
+            return hop;
+        }
+
         // The next join subplan whose dependencies all have results. Inner subplans (e.g. INLINE STATS inside IN subquery)
         // are resolved before outer ones that depend on them.
         SubPlans.SubPlan next = subPlans.next();
+        if (next == null || next.plan().anyMatch(p -> p instanceof GraphMatchResult)) {
+            // a shared result that just reached its join may have completed the input of a piped MATCH
+            hop = nextGraphHop(subPlans);
+            if (hop != null) {
+                return hop;
+            }
+        }
         if (next != null) {
             AtomicReference<Page> localRelationPage = new AtomicReference<>();
             // The same subquery in other joins does not run again. Each of those joins gets a page of its own on the blocks of the
@@ -1819,7 +1868,7 @@ public class EsqlSession {
             }, () -> {
                 releaseLocalRelationBlocks(localRelationPage);
                 sharedPages.forEach(EsqlSession::releaseLocalRelationBlocks);
-            }, next.isSubqueryJoin(), false, next.kind(), next.origin(), plannerSettings.intermediateLocalRelationMaxSize());
+            }, next.isSubqueryJoin(), false, next.kind(), next.origin(), plannerSettings.intermediateLocalRelationMaxSize(), null);
         }
 
         LogicalPlan plan = next != null ? next.plan() : subPlans.mainPlan();
@@ -1840,12 +1889,38 @@ public class EsqlSession {
                     true,
                     "approximation",
                     subPlan.source(),
+                    null,
                     null
                 );
             }
         }
 
         return subPlanAndCallback;
+    }
+
+    /**
+     * The next query of the first {@code MATCH} that can walk its graph, or {@code null} when none can.
+     */
+    private SubPlanAndCallback nextGraphHop(SubPlans subPlans) {
+        for (GraphMatchDriver graph : graphMatchDrivers) {
+            LogicalPlan hop = graph.nextPlan(subPlans);
+            if (hop != null) {
+                return new SubPlanAndCallback(
+                    subPlans.newPhaseId(),
+                    hop,
+                    result -> graph.onResult(subPlans, result),
+                    // releases what the walk holds once the main plan has run
+                    graph::close,
+                    false,
+                    false,
+                    GraphMatchDriver.SUB_PLAN_KIND,
+                    hop.source(),
+                    plannerSettings.intermediateLocalRelationMaxSize(),
+                    graph.minimumVersion()
+                );
+            }
+        }
+        return null;
     }
 
     LogicalPlan optimizePostSubstitution(LogicalPlan plan, LogicalOptimizerContext logicalOptimizerContext) {
@@ -1887,6 +1962,31 @@ public class EsqlSession {
         boolean hasSubstitutedSubPlan,
         ActionListener<Result> listener
     ) {
+        if (subPlan.preMappingVersion() != null) {
+            preMapper.preMapper(
+                new Versioned<>(subPlan.subPlan(), subPlan.preMappingVersion()),
+                listener.delegateFailureAndWrap(
+                    (l, mapped) -> executeSubPlan(
+                        completionInfoAccumulator,
+                        pinnedReads,
+                        subPlan.preMapped(mapped),
+                        configuration,
+                        foldContext,
+                        approximation,
+                        executionInfo,
+                        runner,
+                        request,
+                        subPlans,
+                        logicalOptimizerContext,
+                        physicalPlanOptimizer,
+                        planTimeProfile,
+                        hasSubstitutedSubPlan,
+                        l
+                    )
+                )
+            );
+            return;
+        }
         // Invoke postSubstitutionFilterPushdown on nested intermediate plans that underwent sub-plan substitution
         // once all their dependencies have completed and the plan is holder-free and runnable; leave dependency-free
         // sub-plans and approximation calibration plans untouched.
@@ -1900,7 +2000,13 @@ public class EsqlSession {
         PlanJsonLog.phase(phase, subPlan.kind(), subPlan.origin());
         PlanJsonLog.debug(PlanJsonLog.Stage.LOGICAL, phase, effectiveSubPlan);
         // Create a physical plan out of the logical sub-plan
-        var physicalSubPlan = logicalPlanToPhysicalPlan(effectiveSubPlan, phase, request, physicalPlanOptimizer, planTimeProfile);
+        var physicalSubPlan = logicalPlanToPhysicalPlan(
+            effectiveSubPlan,
+            phase,
+            request,
+            subPlan.kind().equals(GraphMatchDriver.SUB_PLAN_KIND) ? physicalPlanOptimizer.withSnapshotDocuments() : physicalPlanOptimizer,
+            planTimeProfile
+        );
         // An IN subquery may not have a pipeline breaker inside it, and mapper does not receive the SemiJoin node because only the right
         // hand side plans are sent to mapper. Ensure there is an ExchangeExec on top of it, so that the intermediate results can be sent
         // back to the coordinator

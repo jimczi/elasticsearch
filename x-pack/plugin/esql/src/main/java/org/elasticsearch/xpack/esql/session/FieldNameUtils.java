@@ -63,6 +63,8 @@ import org.elasticsearch.xpack.esql.plan.logical.UnresolvedIpLocation;
 import org.elasticsearch.xpack.esql.plan.logical.UnresolvedMetadata;
 import org.elasticsearch.xpack.esql.plan.logical.UnresolvedRelation;
 import org.elasticsearch.xpack.esql.plan.logical.UnresolvedSourceRelation;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphMatch;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphRelation;
 import org.elasticsearch.xpack.esql.plan.logical.inference.Completion;
 import org.elasticsearch.xpack.esql.plan.logical.inference.DenseVector;
 import org.elasticsearch.xpack.esql.plan.logical.join.IndependentSubqueryJoin;
@@ -157,6 +159,12 @@ public class FieldNameUtils {
         // cannot see, and a narrow set risks a zero-column schema for `EQL x "q" | STATS COUNT(*)`, so resolve all
         // fields. A future field-name-narrowing pass could tighten this once the walk understands EQL queries.
         if (parsed.anyMatch(UnresolvedEqlRelation.class::isInstance)) {
+            return new PreAnalysisResult(IndexResolver.ALL_FIELDS, Set.of());
+        }
+
+        // MATCH outputs every field of the node and edge sources it binds (a.<field>) and its pattern
+        // predicates are not plan expressions, so a graph reads the whole mapping of its sources.
+        if (parsed.anyMatch(p -> p instanceof GraphRelation || p instanceof GraphMatch)) {
             return new PreAnalysisResult(IndexResolver.ALL_FIELDS, Set.of());
         }
 

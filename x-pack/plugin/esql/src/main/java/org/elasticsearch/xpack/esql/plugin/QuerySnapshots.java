@@ -42,6 +42,8 @@ import org.elasticsearch.tasks.TaskManager;
 import org.elasticsearch.threadpool.ThreadPool;
 import org.elasticsearch.xpack.esql.plan.logical.EsRelation;
 import org.elasticsearch.xpack.esql.plan.logical.LogicalPlan;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphMatch;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphMatchResult;
 import org.elasticsearch.xpack.esql.plan.logical.join.SubPlanJoin;
 import org.elasticsearch.xpack.esql.planner.PlannerUtils;
 import org.elasticsearch.xpack.esql.session.Configuration;
@@ -81,7 +83,11 @@ public final class QuerySnapshots {
     public static boolean needed(LogicalPlan plan, TransportVersion minimumVersion) {
         return EsqlFlags.QUERY_SNAPSHOT_FEATURE_FLAG.isEnabled()
             && minimumVersion.supports(DataNodeRequest.ESQL_QUERY_SNAPSHOT)
-            && plan.anyMatch(p -> p instanceof SubPlanJoin join && join.needsSubPlan())
+            && plan.anyMatch(
+                p -> p instanceof SubPlanJoin join && join.needsSubPlan()
+                    || p instanceof GraphMatch match && match.readsOnce() == false
+                    || p instanceof GraphMatchResult
+            )
             && PlannerUtils.snapshotRelations(plan).isEmpty() == false;
     }
 
