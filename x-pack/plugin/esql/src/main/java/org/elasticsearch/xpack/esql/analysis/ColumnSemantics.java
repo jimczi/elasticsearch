@@ -30,6 +30,7 @@ import org.elasticsearch.xpack.esql.index.EsIndex;
 import org.elasticsearch.xpack.esql.index.FieldSemantics;
 import org.elasticsearch.xpack.esql.index.IndexResolution;
 import org.elasticsearch.xpack.esql.plan.logical.Aggregate;
+import org.elasticsearch.xpack.esql.plan.logical.CopiesColumns;
 import org.elasticsearch.xpack.esql.plan.logical.EsRelation;
 import org.elasticsearch.xpack.esql.plan.logical.ExternalRelation;
 import org.elasticsearch.xpack.esql.plan.logical.LeafPlan;
@@ -38,6 +39,9 @@ import org.elasticsearch.xpack.esql.plan.logical.MergePlan;
 import org.elasticsearch.xpack.esql.plan.logical.PackDims;
 import org.elasticsearch.xpack.esql.plan.logical.TimeSeriesAggregate;
 import org.elasticsearch.xpack.esql.plan.logical.UnpackDims;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphColumn;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphMatch;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphRelation;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -144,6 +148,11 @@ public final class ColumnSemantics {
                     time.add(alias.id());
                 }
             });
+            forEachCopy(node, (from, to) -> {
+                if (isTime(from, semantics, time)) {
+                    time.add(to);
+                }
+            });
             if (node instanceof MergePlan merge) {
                 forEachMergedColumn(merge, (column, sources) -> {
                     if (sources.isEmpty() == false && sources.stream().allMatch(id -> isTime(id, semantics, time))) {
@@ -153,6 +162,32 @@ public final class ColumnSemantics {
             }
         });
         return time;
+    }
+
+    /**
+     * Returns what every column of {@code plan} is in a graph, keyed by attribute id: the columns of a graph's node
+     * and edge sources, and those {@code MATCH} produces. Renames keep it.
+     */
+    public static Map<NameId, GraphColumn> graphColumns(LogicalPlan plan) {
+        Map<NameId, GraphColumn> columns = new HashMap<>();
+        plan.forEachUp(node -> {
+            if (node instanceof GraphRelation graph) {
+                columns.putAll(graph.graphColumns());
+            } else if (node instanceof GraphMatch match && match.bound()) {
+                columns.putAll(match.graphColumns());
+            }
+        });
+        followAliases(plan, columns, (a, b) -> a.equals(b) ? a : null);
+        return columns;
+    }
+
+    /**
+     * Calls {@code consumer} with the column each column of a {@link CopiesColumns} plan copies, then the copy.
+     */
+    static void forEachCopy(LogicalPlan node, BiConsumer<NameId, NameId> consumer) {
+        if (node instanceof CopiesColumns copies) {
+            copies.copiedColumns().forEach((to, from) -> consumer.accept(from.id(), to));
+        }
     }
 
     private static boolean isTime(NameId id, Map<NameId, FieldSemantics> semantics, Set<NameId> time) {
@@ -189,7 +224,8 @@ public final class ColumnSemantics {
     }
 
     /**
-     * RENAME and pass-through aliases keep what is known about the column they point at, and so do the grouping keys
+     * RENAME, pass-through aliases and the columns of a {@link CopiesColumns} plan keep what is known about the column
+     * they point at, and so do the grouping keys
      * of a translated {@code TS} aggregation, which are read per series and may be packed into one column. The columns
      * of a {@link MergePlan} keep what {@code combine} makes of their branches.
      */
@@ -218,6 +254,7 @@ public final class ColumnSemantics {
                     }
                 }
             });
+            forEachCopy(node, (from, to) -> copy(known, from, to));
             if (node instanceof Aggregate aggregate && (node instanceof TimeSeriesAggregate) == false) {
                 for (Expression grouping : aggregate.groupings()) {
                     if (grouping instanceof Alias alias && alias.child() instanceof Attribute values) {

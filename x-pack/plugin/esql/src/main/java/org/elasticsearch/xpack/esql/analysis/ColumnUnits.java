@@ -62,6 +62,13 @@ public final class ColumnUnits {
                     units.put(alias.id(), unit);
                 }
             });
+            ColumnSemantics.forEachCopy(node, (from, to) -> {
+                if (listed.containsKey(from)) {
+                    listed.put(to, listed.get(from));
+                } else if (units.containsKey(from)) {
+                    units.put(to, units.get(from));
+                }
+            });
             if (node instanceof MergePlan merge) {
                 ColumnSemantics.forEachMergedColumn(merge, (column, sources) -> mergeUnits(column, sources, fields, units, listed));
             }

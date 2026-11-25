@@ -55,7 +55,7 @@ public final class ColumnIntervals {
 
     /**
      * Returns the interval of every column of {@code plan} that buckets dates with a constant interval, keyed by
-     * attribute id. Renames keep it, and so do merges whose branches bucket the same way. Only the interval arguments of
+     * attribute id. Renames and copies keep it, and so do merges whose branches bucket the same way. Only the interval arguments of
      * buckets are folded, with {@code foldContext}, since other constants, such as inference functions, may not fold yet.
      */
     public static Map<NameId, Interval> collect(LogicalPlan plan, FoldContext foldContext) {
@@ -69,6 +69,11 @@ public final class ColumnIntervals {
                     : of(alias.child(), constants, foldContext);
                 if (bucketing != null) {
                     buckets.put(alias.id(), bucketing);
+                }
+            });
+            ColumnSemantics.forEachCopy(node, (from, to) -> {
+                if (buckets.containsKey(from)) {
+                    buckets.put(to, buckets.get(from));
                 }
             });
             if (node instanceof MergePlan merge) {

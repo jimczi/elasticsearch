@@ -22,6 +22,9 @@ import org.elasticsearch.xpack.esql.core.expression.ReferenceAttribute;
 import org.elasticsearch.xpack.esql.core.tree.NodeInfo;
 import org.elasticsearch.xpack.esql.core.tree.Source;
 import org.elasticsearch.xpack.esql.core.type.DataType;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphColumn;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphMatch;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphRelation;
 import org.elasticsearch.xpack.esql.plan.logical.local.LocalRelation;
 import org.elasticsearch.xpack.esql.plan.logical.local.LocalSupplier;
 import org.elasticsearch.xpack.esql.planner.PlannerUtils;
@@ -30,6 +33,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Stream;
 
 /**
  * {@code DESCRIBE} returns one row per column of its input: what the column is, where it comes from,
@@ -43,20 +47,30 @@ import java.util.Objects;
  */
 public class Describe extends UnaryPlan implements TelemetryAware {
 
-    private static final List<Column> COLUMNS = List.of(
-        new Column("name", DataType.KEYWORD),
-        new Column("type", DataType.KEYWORD),
-        new Column("role", DataType.KEYWORD),
-        new Column("field", DataType.KEYWORD),
-        new Column("origin", DataType.KEYWORD),
-        new Column("metric_type", DataType.KEYWORD),
-        new Column("unit", DataType.KEYWORD),
-        new Column("interval", DataType.KEYWORD),
-        new Column("time_zone", DataType.KEYWORD),
-        new Column("description", DataType.KEYWORD),
-        new Column("original_types", DataType.KEYWORD),
-        new Column("suggested_cast", DataType.KEYWORD)
-    );
+    private static final List<Column> COLUMNS = Stream.concat(
+        Stream.of(
+            new Column("name", DataType.KEYWORD),
+            new Column("type", DataType.KEYWORD),
+            new Column("role", DataType.KEYWORD),
+            new Column("field", DataType.KEYWORD),
+            new Column("origin", DataType.KEYWORD),
+            new Column("metric_type", DataType.KEYWORD),
+            new Column("unit", DataType.KEYWORD),
+            new Column("interval", DataType.KEYWORD),
+            new Column("time_zone", DataType.KEYWORD),
+            new Column("description", DataType.KEYWORD),
+            new Column("original_types", DataType.KEYWORD),
+            new Column("suggested_cast", DataType.KEYWORD)
+        ),
+        // what a column is in a graph, reported only where GRAPH and MATCH exist
+        GraphMatch.FEATURE_FLAG.isEnabled()
+            ? Stream.of(
+                new Column("element", DataType.KEYWORD),
+                new Column("graph_role", DataType.KEYWORD),
+                new Column("references", DataType.KEYWORD)
+            )
+            : Stream.<Column>empty()
+    ).toList();
 
     private record Column(String name, DataType type) {}
 
@@ -123,12 +137,22 @@ public class Describe extends UnaryPlan implements TelemetryAware {
     }
 
     /**
+     * The columns to describe: the child's, or for a graph, which has no columns of its own, those of its node and edge types.
+     */
+    public List<Attribute> describedColumns() {
+        GraphRelation graph = GraphRelation.unwrap(child());
+        return (graph != null ? graph.describedColumns() : child().output()).stream().filter(a -> a.synthetic() == false).toList();
+    }
+
+    /**
      * Describes the resolved child as a local table.
      *
-     * @param descriptions the description of every column of the child, keyed by attribute id
+     * @param descriptions the description of every column in {@link #describedColumns()}, keyed by attribute id
+     * @param graph        what the columns are in a graph, keyed by attribute id
      */
-    public LocalRelation describe(Map<NameId, ColumnDescription> descriptions) {
-        List<Attribute> columns = child().output().stream().filter(a -> a.synthetic() == false).toList();
+    public LocalRelation describe(Map<NameId, ColumnDescription> descriptions, Map<NameId, GraphColumn> graph) {
+        boolean describesGraph = GraphRelation.unwrap(child()) != null;
+        List<Attribute> columns = describedColumns();
         ElementType[] elementTypes = new ElementType[COLUMNS.size()];
         Block.Builder[] builders = new Block.Builder[COLUMNS.size()];
         try {
@@ -138,8 +162,9 @@ public class Describe extends UnaryPlan implements TelemetryAware {
             }
             for (Attribute column : columns) {
                 ColumnDescription description = descriptions.get(column.id());
+                GraphColumn graphColumn = graph.get(column.id());
                 Object[] row = new Object[] {
-                    column.name(),
+                    describesGraph ? graphColumn.element() + "." + column.displayName() : column.displayName(),
                     column.dataType().outputType(),
                     description.role() == null ? null : description.role().label(),
                     description.field(),
@@ -150,8 +175,12 @@ public class Describe extends UnaryPlan implements TelemetryAware {
                     description.timeZone(),
                     description.descriptions(),
                     description.originalTypes(),
-                    description.suggestedCast() };
-                for (int i = 0; i < row.length; i++) {
+                    description.suggestedCast(),
+                    graphColumn == null ? null : graphColumn.element(),
+                    graphColumn == null || graphColumn.role() == null ? null : graphColumn.role().label(),
+                    graphColumn == null ? null : graphColumn.references() };
+                assert row.length >= builders.length : "a row has a value for every column";
+                for (int i = 0; i < builders.length; i++) {
                     append(builders[i], row[i], elementTypes[i]);
                 }
             }

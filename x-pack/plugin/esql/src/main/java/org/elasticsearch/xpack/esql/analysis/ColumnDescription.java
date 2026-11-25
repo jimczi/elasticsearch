@@ -65,12 +65,24 @@ public record ColumnDescription(
         Collection<IndexResolution> resolutions,
         FoldContext foldContext
     ) {
+        return collect(plan, plan.output(), resolutions, foldContext);
+    }
+
+    /**
+     * Describes {@code columns}, which the resolved {@code plan} or a plan in it outputs, keyed by attribute id.
+     */
+    public static Map<NameId, ColumnDescription> collect(
+        LogicalPlan plan,
+        List<Attribute> columns,
+        Collection<IndexResolution> resolutions,
+        FoldContext foldContext
+    ) {
         Map<NameId, FieldSemantics> semantics = ColumnSemantics.collect(plan, resolutions);
         Set<NameId> timeColumns = ColumnSemantics.timeColumns(plan, semantics);
         Map<NameId, List<String>> units = ColumnUnits.collect(plan, semantics);
         Map<NameId, ColumnIntervals.Interval> intervals = ColumnIntervals.collect(plan, foldContext);
         Map<NameId, ColumnDescription> descriptions = new HashMap<>();
-        for (Attribute column : plan.output()) {
+        for (Attribute column : columns) {
             FieldSemantics field = semantics.get(column.id());
             ColumnIntervals.Interval interval = intervals.get(column.id());
             List<String> originalTypes = originalTypes(column);
@@ -161,8 +173,9 @@ public record ColumnDescription(
         if (field == null) {
             return "computed";
         }
-        // A column of a merge of branches is not the field itself, but keeps its name unless it was renamed.
-        return field.field().equals(column.name()) ? field.origin().label() : "renamed";
+        // A column of a merge of branches is not the field itself, but keeps its name unless it was renamed. A qualified
+        // column, such as a MATCH variable's a.owner, is the field under another name.
+        return field.field().equals(column.displayName()) ? field.origin().label() : "renamed";
     }
 
     @Nullable

@@ -226,6 +226,7 @@ import org.elasticsearch.xpack.esql.plan.logical.UnresolvedRelation;
 import org.elasticsearch.xpack.esql.plan.logical.ViewShadowRelation;
 import org.elasticsearch.xpack.esql.plan.logical.fuse.Fuse;
 import org.elasticsearch.xpack.esql.plan.logical.fuse.FuseScoreEval;
+import org.elasticsearch.xpack.esql.plan.logical.graph.GraphMatch;
 import org.elasticsearch.xpack.esql.plan.logical.inference.Completion;
 import org.elasticsearch.xpack.esql.plan.logical.inference.DenseVector;
 import org.elasticsearch.xpack.esql.plan.logical.inference.InferencePlan;
@@ -339,6 +340,9 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
                 new ResolveSubqueryRelationColumns(),
                 new ViewCompactionPostIndexResolution(),
                 new UnwrapNamedSubqueries(),
+                new GraphMatchBinding.Bind(),
+                // after Bind, so the graphs MATCH walks are bound and the ones read as tables are left
+                new GraphEdgeList(),
                 new ResolveExternalRelations(),
                 new ResolveEqlRelation(),
                 new PruneEmptyUnionAllBranch(),
@@ -365,6 +369,7 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
             new Batch<>(
                 "Resolution",
                 new ResolveRefs(),
+                new GraphMatchBinding.ResolveOutput(),
                 // Must run in a fixpoint batch, right after ResolveRefs: it inspects the child's output, which is only
                 // trustworthy once ResolveRefs has resolved the child (e.g. expanded wildcard projections such as KEEP *),
                 // and it must strip the wrapper before the union-type rules below inspect the UnionAll's parent.
@@ -656,7 +661,15 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
             List<IndexResolution> resolutions = new ArrayList<>(context.indexResolution().values());
             resolutions.addAll(context.lookupResolution().values());
             return describe.withTable(
-                describe.describe(ColumnDescription.collect(describe.child(), resolutions, context.configuration().newFoldContext()))
+                describe.describe(
+                    ColumnDescription.collect(
+                        describe.child(),
+                        describe.describedColumns(),
+                        resolutions,
+                        context.configuration().newFoldContext()
+                    ),
+                    ColumnSemantics.graphColumns(describe.child())
+                )
             );
         }
 
@@ -2045,10 +2058,32 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
                 case Row row -> resolveRow(row);
                 case MMR mmr -> resolveMMR(mmr, childrenOutput);
                 case DenseVector e -> resolveDenseVector(e, childrenOutput);
+                case GraphMatch gm -> resolveGraphMatch(gm);
                 default -> resolveExpressions(plan, childrenOutput);
             };
 
             return resolved;
+        }
+
+        /**
+         * A piped {@code MATCH} reads its seed column from the rows piped in only: the other children are the pattern's
+         * templates, resolved on their own.
+         */
+        private LogicalPlan resolveGraphMatch(GraphMatch gm) {
+            if (gm.piped() && gm.seed() instanceof UnresolvedAttribute ua) {
+                Attribute resolved = maybeResolveAttribute(ua, gm.input().output());
+                return resolved == ua ? gm : gm.withSeed(resolved);
+            }
+            if (gm.columns().isEmpty() == false && Resolvables.resolved(gm.conditions()) == false) {
+                // the conditions across elements read the columns of the match, never the rows piped in
+                List<Attribute> columns = gm.matchOutput();
+                List<Expression> conditions = gm.conditions()
+                    .stream()
+                    .map(c -> c.transformUp(UnresolvedAttribute.class, ua -> maybeResolveAttribute(ua, columns)))
+                    .toList();
+                return conditions.equals(gm.conditions()) ? gm : gm.withConditions(conditions);
+            }
+            return gm;
         }
 
         /**
@@ -4098,7 +4133,7 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
         return named.withLocation(u.source());
     }
 
-    private static class ResolveConfigurationAware extends ParameterizedAnalyzerRule<LogicalPlan, AnalyzerContext> {
+    static class ResolveConfigurationAware extends ParameterizedAnalyzerRule<LogicalPlan, AnalyzerContext> {
 
         @Override
         protected boolean skipResolved() {
@@ -4110,6 +4145,13 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
             return plan.transformExpressionsUp(
                 Expression.class,
                 expression -> resolveConfigurationAware(expression, context.configuration())
+            );
+        }
+
+        /** Resolves the markers of a subtree built after this rule ran, such as the templates of a bound {@code MATCH}. */
+        static LogicalPlan resolve(LogicalPlan plan, Configuration configuration) {
+            return plan.transformUp(
+                p -> p.transformExpressionsUp(Expression.class, expression -> resolveConfigurationAware(expression, configuration))
             );
         }
 
@@ -4438,7 +4480,7 @@ public class Analyzer extends ParameterizedRuleExecutor<LogicalPlan, AnalyzerCon
             if (describe != null) {
                 // DESCRIBE returns one row per column, so a lower limit would only drop columns.
                 var source = logicalPlan.source();
-                return new Limit(source, new Literal(source, describe.child().output().size(), DataType.INTEGER), logicalPlan);
+                return new Limit(source, new Literal(source, describe.describedColumns().size(), DataType.INTEGER), logicalPlan);
             }
             if (context.configuration().unlimitedResults()) {
                 // A stream with store=none sends the pages to the client as they are produced and is bounded by its own max_rows and
