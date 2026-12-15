@@ -13,6 +13,7 @@ import org.apache.lucene.store.IOContext;
 import org.apache.lucene.store.IndexInput;
 import org.apache.lucene.store.IndexOutput;
 import org.apache.lucene.util.BytesRef;
+import org.elasticsearch.columnar.FormatVersion;
 
 import java.io.Closeable;
 import java.io.IOException;
@@ -37,8 +38,19 @@ interface PlainSkipKind {
 
     /** The kind that wrote a region with this id. */
     static PlainSkipKind forId(byte id) {
+        return forId(id, FormatVersion.CURRENT);
+    }
+
+    /** The kind that wrote a region with this id, in a column of {@code formatVersion}, which may not know every kind. */
+    static PlainSkipKind forId(byte id, FormatVersion formatVersion) {
         return switch (id) {
             case SortedSeparatorsSkip.ID -> SortedSeparatorsSkip.INSTANCE;
+            case ChunkIndex.ID -> {
+                if (formatVersion.onOrAfter(FormatVersion.VERSION_CHUNK_INDEX) == false) {
+                    throw new IllegalArgumentException("unknown plain skip kind [" + id + "]");
+                }
+                yield ChunkIndex.INSTANCE;
+            }
             default -> throw new IllegalArgumentException("unknown plain skip kind [" + id + "]");
         };
     }

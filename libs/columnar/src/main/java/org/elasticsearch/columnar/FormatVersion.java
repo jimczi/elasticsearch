@@ -69,11 +69,14 @@ public record FormatVersion(int version) {
      */
     public static final FormatVersion VERSION_NO_NULL_SLOTS = new FormatVersion(3);
 
+    /** A plain column's skip region may be a chunk index, the chunks that hold each value. */
+    public static final FormatVersion VERSION_CHUNK_INDEX = new FormatVersion(4);
+
     /** The length a reader reports for a part whose length the metadata of its format version does not record. */
     public static final long UNKNOWN_LENGTH = -1;
 
     /** The layout a new segment is written in. */
-    public static final FormatVersion CURRENT = VERSION_NO_NULL_SLOTS;
+    public static final FormatVersion CURRENT = VERSION_CHUNK_INDEX;
 
     public FormatVersion {
         if (version < 0) {

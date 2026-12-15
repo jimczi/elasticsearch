@@ -203,6 +203,9 @@ public sealed interface StringColumnMetadata extends ColumnMetadata permits Stri
              * {@code entryCount} entries, and the payload that the entries point into. Only the payload length is recorded.
              */
             long regionLength() {
+                if (kind == ChunkIndex.ID) {
+                    return ChunkIndex.HEADER_BYTES + (long) ChunkIndex.ENTRY_BYTES * entryCount + payloadLength;
+                }
                 return SortedSeparatorsSkip.HEADER_BYTES + (long) SortedSeparatorsSkip.ENTRY_BYTES * entryCount + payloadLength;
             }
 
@@ -213,18 +216,18 @@ public sealed interface StringColumnMetadata extends ColumnMetadata permits Stri
                 out.writeVLong(payloadLength);
             }
 
-            static Skipper readOptionally(DataInput in, long numValues) throws IOException {
+            static Skipper readOptionally(DataInput in, long numValues, FormatVersion formatVersion) throws IOException {
                 final byte kind = in.readByte();
-                return kind == NONE ? null : readFrom(kind, in, numValues);
+                return kind == NONE ? null : readFrom(kind, in, numValues, formatVersion);
             }
 
-            static Skipper readFrom(DataInput in, long numValues) throws IOException {
-                return readFrom(in.readByte(), in, numValues);
+            static Skipper readFrom(DataInput in, long numValues, FormatVersion formatVersion) throws IOException {
+                return readFrom(in.readByte(), in, numValues, formatVersion);
             }
 
-            private static Skipper readFrom(byte kind, DataInput in, long numValues) throws IOException {
+            private static Skipper readFrom(byte kind, DataInput in, long numValues, FormatVersion formatVersion) throws IOException {
                 try {
-                    PlainSkipKind.forId(kind);
+                    PlainSkipKind.forId(kind, formatVersion);
                 } catch (IllegalArgumentException e) {
                     throw new CorruptIndexException(e.getMessage(), in, e);
                 }
@@ -545,7 +548,7 @@ public sealed interface StringColumnMetadata extends ColumnMetadata permits Stri
      * layout version are gated on it:
      * <pre>{@code
      * if (formatVersion.onOrAfter(FormatVersion.VERSION_SKIP_INDEX_PLAIN)) {
-     *     skipper = Plain.Skipper.readOptionally(in, numValues);
+     *     skipper = Plain.Skipper.readOptionally(in, numValues, formatVersion);
      * }
      * }</pre>
      */
@@ -568,7 +571,7 @@ public sealed interface StringColumnMetadata extends ColumnMetadata permits Stri
                 final PlainValues.Metadata values = PlainValues.Metadata.readFrom(in, formatVersion);
                 final boolean valuesWorthNaming = in.readByte() != 0;
                 final Plain.Skipper skipper = formatVersion.onOrAfter(FormatVersion.VERSION_SKIP_INDEX_PLAIN)
-                    ? Plain.Skipper.readOptionally(in, values.numValues())
+                    ? Plain.Skipper.readOptionally(in, values.numValues(), formatVersion)
                     : null;
                 yield plain(
                     iterator,
