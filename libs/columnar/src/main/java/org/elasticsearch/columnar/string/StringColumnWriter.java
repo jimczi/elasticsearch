@@ -206,8 +206,10 @@ public final class StringColumnWriter {
         final PlainValues.Metadata written;
         final SlotAddressing addressing;
         final StringColumnValues values = cursors.get();
+        final boolean indexesChunks = options.enablePlainSkipIndex() == false && options.indexBitsPerValue() > 0;
+        final PlainSkipKind skipKind = indexesChunks ? ChunkIndex.forWriting(options.indexBitsPerValue()) : PlainSkipKind.forWriting();
         final PlainWritePlan plan = PlainWritePlan.of(
-            options.enablePlainSkipIndex(),
+            options.enablePlainSkipIndex() || indexesChunks,
             skipIndex != null,
             values.streamsValues(),
             values.mayBeSorted()
@@ -232,7 +234,7 @@ public final class StringColumnWriter {
         long nulls = 0;
         long valueAddress = 0;
         final PlainSkipKind.Writer bounds = plan.capturesBounds()
-            ? PlainSkipKind.forWriting().newWriter(directory, context, outputs.data().getName(), numValues)
+            ? skipKind.newWriter(directory, context, outputs.data().getName(), numValues)
             : null;
         final StringColumnMetadata.Plain.Skipper skipper;
         boolean finished = false;

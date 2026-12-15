@@ -231,7 +231,7 @@ public final class PlainStringColumnReader extends StringColumnReader {
         final BytesRef target = exact != null ? exact : prefix;
         final SlotWindow window = lengthWindow(target.length, exact != null ? target.length : Integer.MAX_VALUE);
         final ColumnIterator presence = exact != null
-            ? presenceWithin(PlainSkipQuery.range(exact, true, exact, true))
+            ? presenceWithin(PlainSkipQuery.term(exact))
             : presenceWithin(PlainSkipQuery.prefix(prefix));
         final PlainRangePresence region = presence instanceof PlainRangePresence kept ? kept : null;
         final Slots candidates = slotsHeld(window, presence);
@@ -376,7 +376,7 @@ public final class PlainStringColumnReader extends StringColumnReader {
 
     @Override
     protected DocIdSetIterator unorderedAnyOfMatches(NavigableSet<BytesRef> terms, Set<BytesRef> membership) throws IOException {
-        final ColumnIterator presence = iterator();
+        final ColumnIterator presence = presenceWithin(PlainSkipQuery.anyOf(terms));
         final LastSeen lastSeen = new LastSeen();
         return TwoPhaseIterator.asDocIdSetIterator(new TwoPhaseIterator(presence) {
             @Override

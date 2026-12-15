@@ -30,6 +30,8 @@ import org.elasticsearch.columnar.substrate.ChunkCodec;
  *                     each interval of documents, which a range query uses to skip intervals
  * @param enablePlainSkipIndex whether a plain column writes the bounds of the values each compressed chunk owns,
  *                     which a query uses to skip chunks
+ * @param indexBitsPerValue the budget, in bits per value, of a plain column's {@link ChunkIndex}, which term and any-of
+ *                     queries use to skip chunks; zero for none. It gives way to {@code enablePlainSkipIndex}
  */
 public record StringColumnOptions(
     DictionaryPolicy dictionary,
@@ -38,8 +40,22 @@ public record StringColumnOptions(
     Sizes sizes,
     boolean singleValued,
     boolean enableSkipIndex,
-    boolean enablePlainSkipIndex
+    boolean enablePlainSkipIndex,
+    int indexBitsPerValue
 ) {
+
+    /** Options with no index. */
+    public StringColumnOptions(
+        DictionaryPolicy dictionary,
+        SummaryPolicy summary,
+        ChunkCodec chunkCodec,
+        Sizes sizes,
+        boolean singleValued,
+        boolean enableSkipIndex,
+        boolean enablePlainSkipIndex
+    ) {
+        this(dictionary, summary, chunkCodec, sizes, singleValued, enableSkipIndex, enablePlainSkipIndex, 0);
+    }
 
     /**
      * The units a string column's streams are written in: what a block addresses, and what closes a chunk of
@@ -254,6 +270,9 @@ public record StringColumnOptions(
         if (sizes == null) {
             throw new IllegalArgumentException("sizes are required; use StringColumnOptions.DEFAULT_SIZES for the measured ones");
         }
+        if (indexBitsPerValue < 0) {
+            throw new IllegalArgumentException("indexBitsPerValue must not be negative, got " + indexBitsPerValue);
+        }
     }
 
     /**
@@ -269,26 +288,77 @@ public record StringColumnOptions(
             sizes,
             singleValued,
             enableSkipIndex,
-            enablePlainSkipIndex
+            enablePlainSkipIndex,
+            indexBitsPerValue
         );
     }
 
     /** These options with different sizes, for a field whose shape is not what the defaults were measured on. */
     public StringColumnOptions withSizes(Sizes other) {
-        return new StringColumnOptions(dictionary, summary, chunkCodec, other, singleValued, enableSkipIndex, enablePlainSkipIndex);
+        return new StringColumnOptions(
+            dictionary,
+            summary,
+            chunkCodec,
+            other,
+            singleValued,
+            enableSkipIndex,
+            enablePlainSkipIndex,
+            indexBitsPerValue
+        );
     }
 
     /** These options for a field whose documents each hold exactly one value, handed over as its own bytes. */
     public StringColumnOptions withSingleValued(boolean singleValued) {
-        return new StringColumnOptions(dictionary, summary, chunkCodec, sizes, singleValued, enableSkipIndex, enablePlainSkipIndex);
+        return new StringColumnOptions(
+            dictionary,
+            summary,
+            chunkCodec,
+            sizes,
+            singleValued,
+            enableSkipIndex,
+            enablePlainSkipIndex,
+            indexBitsPerValue
+        );
     }
 
     /** These options for a field whose ordinals should not be indexed. */
     public StringColumnOptions withoutSkipIndex() {
-        return new StringColumnOptions(dictionary, summary, chunkCodec, sizes, singleValued, false, enablePlainSkipIndex);
+        return new StringColumnOptions(
+            dictionary,
+            summary,
+            chunkCodec,
+            sizes,
+            singleValued,
+            false,
+            enablePlainSkipIndex,
+            indexBitsPerValue
+        );
     }
 
     public StringColumnOptions withPlainSkipIndex(boolean enablePlainSkipIndex) {
-        return new StringColumnOptions(dictionary, summary, chunkCodec, sizes, singleValued, enableSkipIndex, enablePlainSkipIndex);
+        return new StringColumnOptions(
+            dictionary,
+            summary,
+            chunkCodec,
+            sizes,
+            singleValued,
+            enableSkipIndex,
+            enablePlainSkipIndex,
+            indexBitsPerValue
+        );
+    }
+
+    /** These options with a {@link ChunkIndex} of at most this many bits per value; zero for none. */
+    public StringColumnOptions withIndex(int indexBitsPerValue) {
+        return new StringColumnOptions(
+            dictionary,
+            summary,
+            chunkCodec,
+            sizes,
+            singleValued,
+            enableSkipIndex,
+            enablePlainSkipIndex,
+            indexBitsPerValue
+        );
     }
 }

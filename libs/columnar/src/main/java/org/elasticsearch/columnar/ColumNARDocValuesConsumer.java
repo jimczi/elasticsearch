@@ -133,10 +133,14 @@ final class ColumNARDocValuesConsumer extends DocValuesConsumer {
     }
 
     private StringColumnOptions stringOptions(FieldInfo field, ColumnarFieldType type) {
-        final StringColumnOptions options = stringSelector.select(field.name, type);
-        return options.enablePlainSkipIndex() && writeVersion.onOrAfter(FormatVersion.VERSION_SKIP_INDEX_PLAIN) == false
-            ? options.withPlainSkipIndex(false)
-            : options;
+        StringColumnOptions options = stringSelector.select(field.name, type);
+        if (options.enablePlainSkipIndex() && writeVersion.onOrAfter(FormatVersion.VERSION_SKIP_INDEX_PLAIN) == false) {
+            options = options.withPlainSkipIndex(false);
+        }
+        if (options.indexBitsPerValue() > 0 && writeVersion.onOrAfter(FormatVersion.VERSION_CHUNK_INDEX) == false) {
+            options = options.withIndex(0);
+        }
+        return options;
     }
 
     private static IndexOutput createOutput(SegmentWriteState state, String extension, String codec, FormatVersion writeVersion)
