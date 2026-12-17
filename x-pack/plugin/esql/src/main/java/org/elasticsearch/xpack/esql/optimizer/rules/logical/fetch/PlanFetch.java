@@ -391,7 +391,8 @@ public final class PlanFetch extends ParameterizedRule<LogicalPlan, LogicalPlan,
         return plan.anyMatch(node -> node.output().stream().anyMatch(attribute -> attribute.name().equals(docName)));
     }
 
-    private static boolean isLocal(EsRelation relation) {
+    /** Whether {@code relation} only reads the local cluster, the only one a fetch reaches. */
+    public static boolean isLocal(EsRelation relation) {
         if (relation.concreteIndices().isEmpty()) {
             return Arrays.stream(relation.indexPattern().split(",")).map(String::trim).noneMatch(PlanFetch::isRemoteIndexExpression);
         }
@@ -445,7 +446,8 @@ public final class PlanFetch extends ParameterizedRule<LogicalPlan, LogicalPlan,
         return rewritten;
     }
 
-    private static List<String> localIndices(EsRelation relation) {
+    /** The index expressions of {@code relation} on the local cluster, which authorize its fetches. */
+    public static List<String> localIndices(EsRelation relation) {
         List<String> local = relation.originalIndices().get(LOCAL_CLUSTER_GROUP_KEY);
         return local == null ? List.of() : List.copyOf(local);
     }

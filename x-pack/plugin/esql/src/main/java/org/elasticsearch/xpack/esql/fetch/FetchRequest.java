@@ -79,6 +79,11 @@ public final class FetchRequest extends AbstractTransportRequest implements Indi
             return new ShardDocs(new ShardId(in), new ShardSearchContextId(in), in.readBoolean(), in.readVIntArray(), in.readVIntArray());
         }
 
+        /** The same documents, read through a context that outlives the request. */
+        ShardDocs keepingContext() {
+            return new ShardDocs(shardId, contextId, false, segments, docs);
+        }
+
         @Override
         public void writeTo(StreamOutput out) throws IOException {
             shardId.writeTo(out);

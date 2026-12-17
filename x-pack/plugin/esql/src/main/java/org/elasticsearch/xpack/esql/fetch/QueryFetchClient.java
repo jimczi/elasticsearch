@@ -111,7 +111,7 @@ public final class QueryFetchClient {
             scope.sessionId(),
             RemoteClusterAware.LOCAL_CLUSTER_GROUP_KEY,
             indices,
-            shards,
+            scope.fetchContexts() == null ? shards.stream().map(FetchRequest.ShardDocs::keepingContext).toList() : shards,
             scope.configuration(),
             attributes
         );
@@ -124,7 +124,9 @@ public final class QueryFetchClient {
                     FailedComputeUsageHeader.take(threadContext);
                     drivers.onResponse(response.completionInfo());
                 } finally {
-                    scope.fetchContexts().freedByTheirNode(freedByTheNode(shards));
+                    if (scope.fetchContexts() != null) {
+                        scope.fetchContexts().freedByTheirNode(freedByTheNode(shards));
+                    }
                     listener.onResponse(response);
                 }
             }
@@ -165,13 +167,17 @@ public final class QueryFetchClient {
      * The input of the fetch ended, and its rows read only the reader contexts in {@code read}. The others can go.
      */
     void inputEnded(Set<ShardSearchContextId> read) {
-        scope.fetchContexts().cutEnded(read);
+        if (scope.fetchContexts() != null) {
+            scope.fetchContexts().cutEnded(read);
+        }
     }
 
     /**
      * Nothing fetches anymore, so the reader contexts of the rows can go too.
      */
     void fetchEnded() {
-        scope.fetchContexts().close();
+        if (scope.fetchContexts() != null) {
+            scope.fetchContexts().close();
+        }
     }
 }

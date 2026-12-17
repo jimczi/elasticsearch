@@ -27,11 +27,16 @@ import static org.elasticsearch.xpack.esql.common.Failure.fail;
 
 /** Physical plan verifier. */
 public final class PhysicalVerifier extends PostOptimizationPhasePlanVerifier<PhysicalPlan> {
-    public static final PhysicalVerifier LOCAL_INSTANCE = new PhysicalVerifier(true);
-    public static final PhysicalVerifier INSTANCE = new PhysicalVerifier(false);
+    public static final PhysicalVerifier LOCAL_INSTANCE = new PhysicalVerifier(true, false);
+    public static final PhysicalVerifier INSTANCE = new PhysicalVerifier(false, false);
+    /** For an execution that returns documents of the query's snapshot, or fetches the ones an earlier execution returned. */
+    public static final PhysicalVerifier SNAPSHOT_DOCUMENTS = new PhysicalVerifier(false, true);
 
-    private PhysicalVerifier(boolean isLocal) {
+    private final boolean snapshotDocuments;
+
+    private PhysicalVerifier(boolean isLocal, boolean snapshotDocuments) {
         super(isLocal);
+        this.snapshotDocuments = snapshotDocuments;
     }
 
     @Override
@@ -81,7 +86,7 @@ public final class PhysicalVerifier extends PostOptimizationPhasePlanVerifier<Ph
             }
         });
 
-        if (isLocal == false) {
+        if (isLocal == false && snapshotDocuments == false) {
             checkDocumentsLeaveTheirNodeOnlyForAFetch(optimizedPlan, failures);
             checkFetchesReadDocumentsThatLeftTheirNode(optimizedPlan, failures);
             if (optimizedPlan.output().stream().anyMatch(EsQueryExec::isDocAttribute)) {

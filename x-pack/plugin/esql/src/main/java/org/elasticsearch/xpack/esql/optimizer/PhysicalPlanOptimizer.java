@@ -27,12 +27,22 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class PhysicalPlanOptimizer extends ParameterizedRuleExecutor<PhysicalPlan, PhysicalOptimizerContext> {
 
-    private final PhysicalVerifier verifier = PhysicalVerifier.INSTANCE;
+    private final PhysicalVerifier verifier;
 
     private final AtomicBoolean approximationApplied = new AtomicBoolean();
 
     public PhysicalPlanOptimizer(PhysicalOptimizerContext context) {
+        this(context, PhysicalVerifier.INSTANCE);
+    }
+
+    private PhysicalPlanOptimizer(PhysicalOptimizerContext context, PhysicalVerifier verifier) {
         super(context);
+        this.verifier = verifier;
+    }
+
+    /** An optimizer for the executions that keep documents of the query's snapshot between them, as the walk of a {@code MATCH}. */
+    public PhysicalPlanOptimizer withSnapshotDocuments() {
+        return new PhysicalPlanOptimizer(context(), PhysicalVerifier.SNAPSHOT_DOCUMENTS);
     }
 
     public boolean approximationApplied() {

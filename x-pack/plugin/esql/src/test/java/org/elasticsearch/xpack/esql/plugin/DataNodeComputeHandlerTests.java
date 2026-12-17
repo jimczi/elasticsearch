@@ -15,6 +15,7 @@ import org.elasticsearch.action.support.PlainActionFuture;
 import org.elasticsearch.action.support.SubscribableListener;
 import org.elasticsearch.cluster.node.DiscoveryNode;
 import org.elasticsearch.cluster.node.DiscoveryNodeUtils;
+import org.elasticsearch.cluster.routing.SplitShardCountSummary;
 import org.elasticsearch.common.breaker.CircuitBreaker;
 import org.elasticsearch.common.breaker.NoopCircuitBreaker;
 import org.elasticsearch.common.bytes.BytesArray;
@@ -29,8 +30,10 @@ import org.elasticsearch.compute.operator.exchange.ExchangeSinkHandler;
 import org.elasticsearch.compute.operator.exchange.RemoteSink;
 import org.elasticsearch.core.Nullable;
 import org.elasticsearch.core.TimeValue;
+import org.elasticsearch.index.shard.ShardId;
 import org.elasticsearch.monitor.jvm.JvmInfo;
 import org.elasticsearch.search.SearchService;
+import org.elasticsearch.search.internal.ShardSearchContextId;
 import org.elasticsearch.search.scheduling.QueryLoad;
 import org.elasticsearch.search.scheduling.QueryScheduler;
 import org.elasticsearch.tasks.CancellableTask;
@@ -106,6 +109,17 @@ public class DataNodeComputeHandlerTests extends ESTestCase {
         );
         assertThat(e.getMessage(), equalTo("documents can only leave their node for a fetch, but the request kept no fetch contexts"));
         DataNodeComputeHandler.validateFetchContexts(plan, request(plan, randomPositiveTimeValue()));
+
+        // documents read on the query's snapshot name its readers, so every shard must be read through one
+        ShardId shardId = new ShardId("index", "uuid", 0);
+        ShardSearchContextId readerId = new ShardSearchContextId("session", 1);
+        var onSnapshot = new DataNodeRequest.Shard(shardId, SplitShardCountSummary.UNSET, readerId);
+        var onLatest = new DataNodeRequest.Shard(shardId, SplitShardCountSummary.UNSET, null);
+        DataNodeComputeHandler.validateFetchContexts(plan, request(plan, null, List.of(onSnapshot)));
+        expectThrows(
+            IllegalStateException.class,
+            () -> DataNodeComputeHandler.validateFetchContexts(plan, request(plan, null, List.of(onSnapshot, onLatest)))
+        );
     }
 
     /**
@@ -488,12 +502,20 @@ public class DataNodeComputeHandlerTests extends ESTestCase {
     }
 
     private static DataNodeRequest request(ExchangeSinkExec plan, @Nullable TimeValue readerContextKeepAlive) {
+        return request(plan, readerContextKeepAlive, List.of());
+    }
+
+    private static DataNodeRequest request(
+        ExchangeSinkExec plan,
+        @Nullable TimeValue readerContextKeepAlive,
+        List<DataNodeRequest.Shard> shards
+    ) {
         return new DataNodeRequest(
             "session",
             TaskId.EMPTY_TASK_ID,
             EsqlTestUtils.TEST_CFG,
             "",
-            List.of(),
+            shards,
             Map.of(),
             plan,
             new String[0],

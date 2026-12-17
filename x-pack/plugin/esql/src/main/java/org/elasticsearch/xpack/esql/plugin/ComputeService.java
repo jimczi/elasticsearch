@@ -137,6 +137,7 @@ import org.elasticsearch.xpack.esql.plan.physical.ExchangeExec;
 import org.elasticsearch.xpack.esql.plan.physical.ExchangeSinkExec;
 import org.elasticsearch.xpack.esql.plan.physical.ExchangeSourceExec;
 import org.elasticsearch.xpack.esql.plan.physical.ExternalSourceExec;
+import org.elasticsearch.xpack.esql.plan.physical.FetchExec;
 import org.elasticsearch.xpack.esql.plan.physical.FragmentExec;
 import org.elasticsearch.xpack.esql.plan.physical.LimitExec;
 import org.elasticsearch.xpack.esql.plan.physical.OutputExec;
@@ -2058,24 +2059,6 @@ public class ComputeService {
                 return;
             }
             DatasetLoad singleLoad = coordinatorSingleLoad(projectResolver.getProjectId(), coordinatorPlan, formatReaderRegistry);
-            var computeContext = new ComputeContext(
-                newChildSession(sessionId),
-                queryId(rootTask),
-                profileDescription(profileQualifier, "single"),
-                LOCAL_CLUSTER,
-                flags,
-                EmptyIndexedByShardId.instance(),
-                configuration,
-                foldContext,
-                null,
-                exchangeSinkSupplier,
-                false,
-                null,
-                singleLoad,
-                FetchOperatorProvider.UNSUPPORTED,
-                execInfo,
-                new QueryLoad()
-            );
             updateShardCountForCoordinatorOnlyQuery(execInfo);
             final AtomicReference<Releasable> trackedCpu = new AtomicReference<>();
             try (var computeListener = new ComputeListener(cancelQueryOnFailure, ActionListener.runBefore(listener, () -> {
@@ -2088,6 +2071,30 @@ public class ComputeService {
                 return new Result(resolvedPlan.output(), collectedPages, null, configuration, completionInfo, execInfo, null);
             }), execInfo::addFailedWork)) {
                 trackedCpu.set(execInfo.trackPhaseCpu(computeListener::executionCpuNanosSoFar));
+                // documents an earlier execution read on the query's snapshot, which holds their readers
+                final FetchOperatorProvider fetchOperators = coordinatorPlan.anyMatch(FetchExec.class::isInstance)
+                    ? fetchService.operatorProvider(
+                        new QueryFetchScope(rootTask, sessionId, configuration, computeListener::acquireCompute, null)
+                    )
+                    : FetchOperatorProvider.UNSUPPORTED;
+                var computeContext = new ComputeContext(
+                    newChildSession(sessionId),
+                    queryId(rootTask),
+                    profileDescription(profileQualifier, "single"),
+                    LOCAL_CLUSTER,
+                    flags,
+                    EmptyIndexedByShardId.instance(),
+                    configuration,
+                    foldContext,
+                    null,
+                    exchangeSinkSupplier,
+                    false,
+                    null,
+                    singleLoad,
+                    fetchOperators,
+                    execInfo,
+                    new QueryLoad()
+                );
                 runCompute(
                     rootTask,
                     computeContext,
@@ -2132,9 +2139,11 @@ public class ComputeService {
             return;
         }
         Map<String, OriginalIndices> clusterToOriginalIndices = getIndices(resolvedPlan, EsRelation::originalIndices);
+        final boolean documentsLeave = dataNodePlan.output().stream().anyMatch(EsQueryExec::isDocAttribute);
         // documents that leave the data nodes name the contexts they keep open for the fetch phase, which this execution
-        // frees once it no longer reads them, and at the latest once its computes ended
-        final FetchContextTracker fetchContexts = dataNodePlan.output().stream().anyMatch(EsQueryExec::isDocAttribute)
+        // frees once it no longer reads them, and at the latest once its computes ended. On a snapshot they name its readers.
+        final SnapshotReaders localSnapshot = snapshotReaders(execInfo, LOCAL_CLUSTER);
+        final FetchContextTracker fetchContexts = documentsLeave && localSnapshot == null
             ? new FetchContextTracker(searchTransportService, clusterService)
             : null;
         var localOriginalIndices = clusterToOriginalIndices.remove(LOCAL_CLUSTER);
@@ -2172,7 +2181,7 @@ public class ComputeService {
                     )
                 ) {
                     final FetchOperatorProvider fetchOperators;
-                    if (fetchContexts == null) {
+                    if (documentsLeave == false) {
                         fetchOperators = FetchOperatorProvider.UNSUPPORTED;
                     } else {
                         // the fetches of the query send their requests as children of its task, and count their drivers as its own
@@ -2220,8 +2229,7 @@ public class ComputeService {
                             localOriginalIndices,
                             exchangeSource,
                             fetchContexts,
-                            // the fetch phase reads its own reader contexts, see PlanFetch
-                            fetchContexts == null ? snapshotReaders(execInfo, LOCAL_CLUSTER) : null,
+                            localSnapshot,
                             cancelQueryOnFailure,
                             // what the workers that succeeded did is lost with the failure of the query unless it is reported here
                             execInfo::addFailedWork,

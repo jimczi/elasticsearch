@@ -150,7 +150,8 @@ public final class NodeFetchContexts implements Releasable {
         contexts.put(open.readerContext.id(), open);
     }
 
-    private static DocOrigin origin(SearchContext searchContext) {
+    /** The origin of the rows read through {@code searchContext}, which names its reader. */
+    public static DocOrigin origin(SearchContext searchContext) {
         SearchShardTarget target = searchContext.shardTarget();
         String clusterAlias = target.getClusterAlias() == null ? RemoteClusterAware.LOCAL_CLUSTER_GROUP_KEY : target.getClusterAlias();
         return new DocOrigin(clusterAlias, target.getNodeId(), target.getShardId(), searchContext.readerContext().id());

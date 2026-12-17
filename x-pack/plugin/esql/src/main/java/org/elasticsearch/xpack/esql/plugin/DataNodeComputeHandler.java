@@ -258,7 +258,7 @@ final class DataNodeComputeHandler implements TransportRequestHandler<DataNodeRe
         Consumer<DriverCompletionInfo> onFailureUsage,
         ActionListener<ComputeResponse> outListener
     ) {
-        assert snapshot == null || fetchContexts == null : "the fetch phase doesn't read snapshots";
+        assert snapshot == null || fetchContexts == null : "documents read on a snapshot name its readers";
         // the keep-alive of _search, like a scroll
         final TimeValue readerContextKeepAlive = fetchContexts == null
             ? null
@@ -2412,10 +2412,12 @@ final class DataNodeComputeHandler implements TransportRequestHandler<DataNodeRe
     }
 
     /**
-     * Documents that leave the node must name contexts that the fetch phase finds again.
+     * Documents that leave the node must name contexts that the fetch phase finds again: the ones the request keeps, or the
+     * readers of the query's snapshot.
      */
     static void validateFetchContexts(PhysicalPlan plan, DataNodeRequest request) {
-        if (request.keepFetchContexts() == false && plan.output().stream().anyMatch(EsQueryExec::isDocAttribute)) {
+        boolean onSnapshot = request.shards().isEmpty() == false && request.shards().stream().allMatch(s -> s.readerId() != null);
+        if (request.keepFetchContexts() == false && onSnapshot == false && plan.output().stream().anyMatch(EsQueryExec::isDocAttribute)) {
             throw new IllegalStateException("documents can only leave their node for a fetch, but the request kept no fetch contexts");
         }
     }
@@ -2423,17 +2425,18 @@ final class DataNodeComputeHandler implements TransportRequestHandler<DataNodeRe
     /**
      * The sink of the pages that leave this node. A query with a fetch phase sends {@code _doc} to the coordinator, which
      * loads the other columns of the winners later, so the documents get the origin of their shard. Asking for the origin
-     * makes the node keep the reader context after the request, unless the sink discards the page.
+     * makes the node keep the reader context after the request, unless the sink discards the page. Documents read on the
+     * query's snapshot name its readers, which the snapshot keeps.
      */
     private static ExchangeSink leavingTheNode(
         ExchangeSink sink,
         AcquiredSearchContexts searchContexts,
         @Nullable NodeFetchContexts fetchContexts
     ) {
-        if (fetchContexts == null) {
-            return sink;
-        }
         IndexedByShardId<ComputeSearchContext> contexts = searchContexts.globalView();
+        if (fetchContexts == null) {
+            return new DetachingExchangeSink(sink, slot -> NodeFetchContexts.origin(contexts.get(slot).searchContext()));
+        }
         return new DetachingExchangeSink(sink, slot -> fetchContexts.originOf(contexts.get(slot).searchContext()));
     }
 

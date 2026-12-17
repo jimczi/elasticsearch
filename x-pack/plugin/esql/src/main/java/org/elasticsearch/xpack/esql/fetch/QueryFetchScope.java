@@ -9,6 +9,7 @@ package org.elasticsearch.xpack.esql.fetch;
 
 import org.elasticsearch.action.ActionListener;
 import org.elasticsearch.compute.operator.DriverCompletionInfo;
+import org.elasticsearch.core.Nullable;
 import org.elasticsearch.tasks.CancellableTask;
 import org.elasticsearch.xpack.esql.session.Configuration;
 
@@ -22,18 +23,18 @@ import java.util.function.Supplier;
  * @param completionInfo acquires a listener for the drivers of one fetch request. The query adds them to its own
  *                       counters and profile.
  * @param fetchContexts  the contexts the data nodes keep for the fetch of this execution, which it frees as soon as its cut
- *                       and its fetch no longer read them
+ *                       and its fetch no longer read them, or {@code null} when the documents were read on the query's snapshot,
+ *                       which frees its readers itself
  */
 public record QueryFetchScope(
     CancellableTask rootTask,
     String sessionId,
     Configuration configuration,
     Supplier<ActionListener<DriverCompletionInfo>> completionInfo,
-    FetchContextTracker fetchContexts
+    @Nullable FetchContextTracker fetchContexts
 ) {
     public QueryFetchScope {
         Objects.requireNonNull(rootTask, "rootTask");
         Objects.requireNonNull(completionInfo, "completionInfo");
-        Objects.requireNonNull(fetchContexts, "fetchContexts");
     }
 }
