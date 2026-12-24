@@ -8,7 +8,11 @@
 package org.elasticsearch.xpack.esql.optimizer.rules.logical;
 
 import org.elasticsearch.xpack.esql.core.expression.Alias;
+import org.elasticsearch.xpack.esql.core.expression.Expression;
+import org.elasticsearch.xpack.esql.core.expression.MetadataAttribute;
+import org.elasticsearch.xpack.esql.core.expression.NameId;
 import org.elasticsearch.xpack.esql.expression.function.blockloader.EvaluatedOnDataNodes;
+import org.elasticsearch.xpack.esql.expression.function.fulltext.FullTextFunction;
 import org.elasticsearch.xpack.esql.optimizer.LogicalOptimizerContext;
 import org.elasticsearch.xpack.esql.plan.logical.Eval;
 import org.elasticsearch.xpack.esql.plan.logical.Filter;
@@ -18,8 +22,12 @@ import org.elasticsearch.xpack.esql.plan.logical.TopN;
 import org.elasticsearch.xpack.esql.rule.ParameterizedRule;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -34,6 +42,9 @@ import java.util.Set;
  *                                                   \_EsRelation
  * }</pre>
  * Each node evaluates its local cut, which holds its share of the global one, so the results do not change.
+ * <p>
+ * A {@code WHERE} that holds a search adds that search to {@code _score} only once it has filtered. An {@code EVAL} above it that
+ * reads {@code _score} stays above, and only the hoistable calls in it move.
  */
 public final class HoistOnDataNodes extends ParameterizedRule<LogicalPlan, LogicalPlan, LogicalOptimizerContext> {
 
@@ -42,33 +53,92 @@ public final class HoistOnDataNodes extends ParameterizedRule<LogicalPlan, Logic
         if (context.configuration().pragmas().evaluateOnDataNodes() == false) {
             return plan;
         }
-        return plan.transformDown(Eval.class, HoistOnDataNodes::hoist);
+        Set<String> taken = ExtractOnDataNodes.names(plan);
+        LogicalPlan rewritten = plan.transformDown(Eval.class, eval -> hoist(eval, taken));
+        return ExtractOnDataNodes.keepOutput(rewritten, plan);
     }
 
-    private static LogicalPlan hoist(Eval top) {
-        List<Eval> evals = new ArrayList<>();
-        List<Filter> filters = new ArrayList<>();
+    private static LogicalPlan hoist(Eval top, Set<String> taken) {
+        List<LogicalPlan> commands = new ArrayList<>();
         LogicalPlan cut = top;
         while (cut instanceof Eval || cut instanceof Filter) {
-            switch (cut) {
-                case Eval eval -> evals.add(eval);
-                case Filter filter -> filters.add(filter);
-                default -> throw new IllegalStateException("unexpected node [" + cut.nodeName() + "]");
-            }
+            commands.add(cut);
             cut = cut.children().getFirst();
         }
-        if (isGlobalCut(cut) == false || hasHoistableCall(evals) == false || hidesAColumn(evals, cut)) {
+        if (isGlobalCut(cut) == false) {
+            return top;
+        }
+        Set<Eval> staying = readingTheScoreAboveASearch(commands);
+        List<Eval> evals = commands.stream().filter(c -> c instanceof Eval e && staying.contains(e) == false).map(c -> (Eval) c).toList();
+        boolean movesCalls = hasHoistableCall(evals);
+        if (movesCalls && hidesAColumn(evals, cut)) {
+            return top;
+        }
+        // The calls of the evals that stay move alone
+        Map<Expression, Alias> calls = new LinkedHashMap<>();
+        List<LogicalPlan> above = new ArrayList<>();
+        for (LogicalPlan command : commands) {
+            if (command instanceof Eval eval) {
+                if (staying.contains(eval)) {
+                    above.add(withCallsExtracted(eval, taken, calls));
+                } else if (movesCalls == false) {
+                    above.add(eval);
+                }
+            } else {
+                above.add(command);
+            }
+        }
+        if (movesCalls == false && calls.isEmpty()) {
             return top;
         }
         LogicalPlan plan = localCut(cut);
-        for (int i = evals.size() - 1; i >= 0; i--) {
-            plan = evals.get(i).replaceChild(plan);
+        if (calls.isEmpty() == false) {
+            plan = new Eval(cut.source(), plan, new ArrayList<>(calls.values()));
+        }
+        if (movesCalls) {
+            for (int i = evals.size() - 1; i >= 0; i--) {
+                plan = evals.get(i).replaceChild(plan);
+            }
         }
         plan = cut.replaceChildrenSameSize(List.of(plan));
-        for (int i = filters.size() - 1; i >= 0; i--) {
-            plan = filters.get(i).replaceChild(plan);
+        for (int i = above.size() - 1; i >= 0; i--) {
+            plan = above.get(i).replaceChildrenSameSize(List.of(plan));
         }
         return plan;
+    }
+
+    /** The evals that read {@code _score}, or a column of those, above a {@code WHERE} that adds a search to it. */
+    private static Set<Eval> readingTheScoreAboveASearch(List<LogicalPlan> commands) {
+        Set<Eval> staying = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<NameId> stayingColumns = new HashSet<>();
+        boolean search = false;
+        for (int i = commands.size() - 1; i >= 0; i--) {
+            switch (commands.get(i)) {
+                case Filter filter -> search |= FullTextFunction.containsScoringSearch(filter.condition());
+                case Eval eval -> {
+                    boolean reads = eval.fields()
+                        .stream()
+                        .anyMatch(
+                            alias -> alias.anyMatch(MetadataAttribute::isScoreAttribute)
+                                || alias.references().stream().anyMatch(reference -> stayingColumns.contains(reference.id()))
+                        );
+                    if (search && reads) {
+                        staying.add(eval);
+                        eval.fields().forEach(alias -> stayingColumns.add(alias.id()));
+                    }
+                }
+                default -> throw new IllegalStateException("unexpected node [" + commands.get(i).nodeName() + "]");
+            }
+        }
+        return staying;
+    }
+
+    private static Eval withCallsExtracted(Eval eval, Set<String> taken, Map<Expression, Alias> calls) {
+        List<Alias> fields = eval.fields()
+            .stream()
+            .map(alias -> alias.replaceChild(ExtractOnDataNodes.extractCalls(alias.child(), taken, calls)))
+            .toList();
+        return new Eval(eval.source(), eval.child(), fields);
     }
 
     private static boolean isGlobalCut(LogicalPlan plan) {

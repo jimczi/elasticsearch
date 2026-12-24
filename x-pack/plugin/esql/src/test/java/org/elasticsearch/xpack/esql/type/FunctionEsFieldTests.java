@@ -55,7 +55,7 @@ public class FunctionEsFieldTests extends AbstractEsFieldTypeTests<FunctionEsFie
             L2Norm.SIMILARITY_FUNCTION,
             Hamming.SIMILARITY_FUNCTION
         );
-        return new DenseVectorFieldMapper.VectorSimilarityFunctionConfig(similarityFunction, randomVector());
+        return new DenseVectorFieldMapper.VectorSimilarityFunctionConfig(similarityFunction, randomVector(), null);
     }
 
     private static float[] randomVector() {
